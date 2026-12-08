@@ -171,6 +171,20 @@ impl WindowShell {
             })
             .detach();
         }
+        // Linux composites mpv frames through GPUI, so nothing redraws the window
+        // by itself while a video plays. The surface wakes this task whenever a new
+        // frame is published so the viewport can paint it.
+        #[cfg(target_os = "linux")]
+        if let Some(mut frames) = video.as_ref().and_then(|v| v.take_frame_notifications()) {
+            cx.spawn(async move |this, cx| {
+                while frames.next().await.is_some() {
+                    if this.update(cx, |this, cx| this.notify_ui(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let initial_tokens = ThemeTokens::of(cx);
         let initial_shell = app.effective_shell_config();
         platform::sync_window_icon(window);

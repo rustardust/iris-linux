@@ -10,7 +10,7 @@ license.workspace = true
 devtools = ["iris-core/devtools", "iris-app/devtools"]
 
 [dependencies]
-gpui = { workspace = true, features = ["font-kit", "runtime_shaders"] }
+gpui = { workspace = true, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 anyhow.workspace = true
 iris-mpv = { path = "../iris-mpv" }
 iris-api = { path = "../iris-api" }

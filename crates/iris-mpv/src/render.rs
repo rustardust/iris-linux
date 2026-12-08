@@ -152,6 +152,92 @@ impl RenderContext {
         })
     }
 
+    /// Creates a software (CPU) render context. No graphics API or context is
+    /// required; frames are rendered into a caller-provided pixel buffer with
+    /// [`RenderContext::render_sw`].
+    pub fn new_sw(mpv: RenderHandle) -> Result<Self> {
+        let mut advanced: c_int = 0;
+        let mut params = [
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_API_TYPE,
+                data: sys::MPV_RENDER_API_TYPE_SW.as_ptr() as *mut c_void,
+            },
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_ADVANCED_CONTROL,
+                data: &mut advanced as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_INVALID,
+                data: ptr::null_mut(),
+            },
+        ];
+        let mut ctx = ptr::null_mut();
+        // SAFETY: `mpv.0` holds a live `mpv_handle` and `params` is terminated.
+        check(
+            unsafe { sys::mpv_render_context_create(&mut ctx, mpv.0.raw(), params.as_mut_ptr()) },
+            || "mpv_render_context_create(sw)".into(),
+        )?;
+        if ctx.is_null() {
+            return Err(Error {
+                code: -1,
+                context: "render context is null".into(),
+            });
+        }
+        Ok(Self {
+            ctx,
+            update: None,
+            _mpv: mpv.0,
+        })
+    }
+
+    /// Renders the current frame into `buf` as 32-bit BGRA (mpv's `bgr0`).
+    ///
+    /// `stride` must be a multiple of 4 and at least `width * 4`; `buf` must be
+    /// at least `stride * height` bytes. The alpha byte is left undefined by
+    /// mpv and is set to opaque by the caller.
+    pub fn render_sw(&self, width: i32, height: i32, stride: usize, buf: &mut [u8]) -> Result<()> {
+        debug_assert!(width > 0 && height > 0);
+        debug_assert!(stride >= width as usize * 4);
+        debug_assert!(buf.len() >= stride * height as usize);
+        let mut size = [width, height];
+        let mut format = c"bgr0".as_ptr() as *mut c_void;
+        let mut stride_val = stride;
+        let mut ptr_val = buf.as_mut_ptr().cast::<c_void>();
+        let mut block: c_int = 0;
+        let mut params = [
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_SW_SIZE,
+                data: size.as_mut_ptr().cast::<c_void>(),
+            },
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_SW_FORMAT,
+                data: format,
+            },
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_SW_STRIDE,
+                data: (&mut stride_val as *mut usize).cast::<c_void>(),
+            },
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_SW_POINTER,
+                data: (&mut ptr_val as *mut *mut c_void).cast::<c_void>(),
+            },
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: (&mut block as *mut c_int).cast::<c_void>(),
+            },
+            sys::mpv_render_param {
+                type_: sys::MPV_RENDER_PARAM_INVALID,
+                data: ptr::null_mut(),
+            },
+        ];
+        // SAFETY: `self.ctx` is a valid software render context and `params`
+        // describes a buffer of at least `stride * height` bytes.
+        check(
+            unsafe { sys::mpv_render_context_render(self.ctx, params.as_mut_ptr()) },
+            || "mpv_render_context_render(sw)".into(),
+        )
+    }
+
     /// # Safety
     /// `texture` must be a non-MSAA, single-mip ID3D11Texture2D render target on
     /// this context's device, and must stay alive until this call returns.

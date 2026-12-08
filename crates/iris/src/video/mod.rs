@@ -33,12 +33,30 @@ pub(super) trait VideoSurfaceBackend: Sized {
 
     #[cfg(any(debug_assertions, feature = "devtools"))]
     fn debug_force_device_reset(&self) -> bool;
+
+    /// Latest CPU-rendered frame, on platforms that composite video through GPUI.
+    #[cfg(target_os = "linux")]
+    fn frame_snapshot(&self) -> Option<(u64, std::sync::Arc<gpui::RenderImage>)> {
+        None
+    }
+
+    /// Receiver signalled after each published frame, on platforms where the UI
+    /// has to repaint the composited image itself.
+    #[cfg(target_os = "linux")]
+    fn take_frame_notifications(&self) -> Option<futures::channel::mpsc::Receiver<()>> {
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
 type PlatformVideoSurface = mac::MacVideoSurface;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+type PlatformVideoSurface = linux::LinuxVideoSurface;
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -60,6 +78,16 @@ impl<B: VideoSurfaceBackend> SurfaceAdapter<B> {
     fn debug_force_device_reset(&self) -> bool {
         self.0.debug_force_device_reset()
     }
+
+    #[cfg(target_os = "linux")]
+    fn frame_snapshot(&self) -> Option<(u64, std::sync::Arc<gpui::RenderImage>)> {
+        self.0.frame_snapshot()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn take_frame_notifications(&self) -> Option<futures::channel::mpsc::Receiver<()>> {
+        self.0.take_frame_notifications()
+    }
 }
 
 pub(crate) struct VideoSurface(SurfaceAdapter<PlatformVideoSurface>);
@@ -76,6 +104,20 @@ impl VideoSurface {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     pub(crate) fn debug_force_device_reset(&self) -> bool {
         self.0.debug_force_device_reset()
+    }
+
+    /// Latest CPU-rendered video/photo frame, ready to paint through GPUI.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn frame_snapshot(&self) -> Option<(u64, std::sync::Arc<gpui::RenderImage>)> {
+        self.0.frame_snapshot()
+    }
+
+    /// Receiver signalled after each published frame.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn take_frame_notifications(
+        &self,
+    ) -> Option<futures::channel::mpsc::Receiver<()>> {
+        self.0.take_frame_notifications()
     }
 }
 

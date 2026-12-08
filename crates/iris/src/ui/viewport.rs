@@ -153,6 +153,8 @@ pub(in crate::ui) fn build_viewport_key_context_with_sidebar_nav(
 /// [`WindowShell::shutdown`].
 pub(in crate::ui) struct Viewport {
     pub(super) video: Rc<RefCell<Option<VideoSurface>>>,
+    #[cfg(target_os = "linux")]
+    pub(super) video_frame: Rc<RefCell<Option<(u64, std::sync::Arc<gpui::RenderImage>)>>>,
     pub(super) rect: Rc<Cell<Option<VideoRect>>>,
     pub(super) window_size: Rc<Cell<Option<[f64; 2]>>>,
     pub(super) scale: Rc<Cell<Option<f64>>>,
@@ -166,6 +168,8 @@ impl Viewport {
     pub(super) fn new(video: Option<VideoSurface>) -> Self {
         Self {
             video: Rc::new(RefCell::new(video)),
+            #[cfg(target_os = "linux")]
+            video_frame: Rc::new(RefCell::new(None)),
             rect: Rc::new(Cell::new(None)),
             window_size: Rc::new(Cell::new(None)),
             scale: Rc::new(Cell::new(None)),
@@ -177,6 +181,8 @@ impl Viewport {
     }
 
     pub(super) fn take_video_surface(&self) -> Option<VideoSurface> {
+        #[cfg(target_os = "linux")]
+        self.video_frame.borrow_mut().take();
         self.video.borrow_mut().take()
     }
 }
@@ -473,6 +479,10 @@ fn bounds_probe(model: &Entity<WindowShell>, vp: &Viewport) -> impl IntoElement 
     let last_window_size = vp.window_size.clone();
     let last_scale = vp.scale.clone();
     let video = vp.video.clone();
+    #[cfg(target_os = "linux")]
+    let video_frame = vp.video_frame.clone();
+    #[cfg(target_os = "linux")]
+    let video_paint = vp.video.clone();
     let model_weak = model.downgrade();
     let on_move = model_listener(model, WindowShell::on_root_mouse_move);
     let on_up = model_listener(model, WindowShell::on_root_mouse_up);
@@ -525,7 +535,32 @@ fn bounds_probe(model: &Entity<WindowShell>, vp: &Viewport) -> impl IntoElement 
                 let _ = weak.update(cx, |this, cx| this.sync_window_and_viewport(w, cx));
             });
         },
-        move |_, _, window, _| {
+        move |bounds, _, window, _| {
+            // Linux composites mpv software frames through GPUI: paint the
+            // latest frame into the probe rect and drop the previous atlas tile.
+            #[cfg(target_os = "linux")]
+            {
+                if let Some(surface) = video_paint.borrow().as_ref()
+                    && let Some((seq, image)) = surface.frame_snapshot()
+                {
+                    let mut slot = video_frame.borrow_mut();
+                    if slot.as_ref().map(|(s, _)| *s) != Some(seq) {
+                        if let Some((_, old)) = slot.take() {
+                            let _ = window.drop_image(old);
+                        }
+                        *slot = Some((seq, image));
+                    }
+                    if let Some((_, image)) = slot.as_ref() {
+                        let _ = window.paint_image(
+                            bounds,
+                            gpui::Corners::default(),
+                            image.clone(),
+                            0,
+                            false,
+                        );
+                    }
+                }
+            }
             // Scrims occlude sibling hitboxes and native drag release may be outside
             // the client area. Both still belong to the window pointer state machine.
             window.on_mouse_event(move |event, phase, window, cx| {
@@ -651,10 +686,10 @@ pub(in crate::ui) fn render_viewport(
     let t = ThemeTokens::of(cx);
     let m = model.read(cx);
     let vp = m.active();
-    let probe = bounds_probe(model, vp);
 
     let session = m.playback_view();
     let kind = session.kind();
+    let probe = bounds_probe(model, vp);
     let fullscreen = m.is_fullscreen();
     let chrome_visible = m.chrome.chrome_visible;
     let cursor_shown = m.cursor_shown();

@@ -2,6 +2,8 @@
 //! isolated by operating system.
 
 mod file_associations;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
@@ -35,6 +37,18 @@ pub(crate) use windows::{
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(target_os = "windows")]
 pub(crate) use windows::{snapshot_window, synth_mouse};
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{
+    MediaKeyBridge, PinchMonitor, SleepPreventer, active_display_bounds, begin_window_drag,
+    exit_fullscreen_unmaximized, is_cursor_inside_window, is_window_maximized,
+    mark_app_menus_dirty, prepare_set_window_bounds, set_always_on_top, sync_app_menus,
+    sync_fullscreen_shell, sync_traffic_lights, sync_window_appearance, sync_window_aspect_lock,
+    sync_window_icon, titlebar_double_click, toggle_fullscreen, toggle_maximize,
+};
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{snapshot_window, synth_mouse};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
