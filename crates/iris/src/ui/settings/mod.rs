@@ -13,7 +13,6 @@ mod plugins;
 mod presets;
 mod shortcuts;
 mod tracks;
-mod updates;
 
 use std::rc::Rc;
 

@@ -11,12 +11,6 @@ use gpui::Window;
 
 use super::{DisplayWorkBounds, MediaKey, PinchEvent, WindowAspectLock};
 
-/// Detects the active system locale tag. Linux falls back to the POSIX
-/// environment variables handled by `iris_core::locale::detect_env_locale_tag`.
-pub(super) fn system_locale_tag() -> Option<String> {
-    None
-}
-
 /// Wayland clients have no server-side traffic lights; the GPUI shell draws its
 /// own window controls, so there is nothing to sync.
 pub(crate) fn sync_traffic_lights(_window: &Window, _visible: bool, _titlebar_h: f32) {}

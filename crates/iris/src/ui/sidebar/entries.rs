@@ -6,7 +6,7 @@
 //! controls that already live in the sidebar's own action strips.
 
 use gpui::{
-    AnyElement, App, Div, Entity, InteractiveElement, MouseButton, MouseDownEvent, ParentElement,
+    App, Div, Entity, InteractiveElement, MouseButton, MouseDownEvent, ParentElement,
     Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea, canvas, div,
     prelude::FluentBuilder, px,
 };
@@ -19,8 +19,7 @@ use super::super::kit::{icon_button, icon_button_disabled, tip};
 use super::super::state::PopoverKind;
 use super::super::strings::presets as p_str;
 use super::super::titlebar::{
-    macos_minimal_controls_width, render_pin_button, render_update_pill_for,
-    windows_minimal_controls_width,
+    macos_minimal_controls_width, render_pin_button, windows_minimal_controls_width,
 };
 use super::super::views::model_listener;
 use crate::assets::Icon;
@@ -44,25 +43,6 @@ pub(super) fn resolve_sidebar_entries_position(
     } else {
         SidebarEntriesPosition::Bottom
     }
-}
-
-/// Computes the maximum width budget for the conditional update pill so narrow `160px..220px`
-/// sidebars always keep `Presets` (when shown), `Pin` (when shown), `Settings`, and Windows `☰`
-/// App Menu unclipped, hiding the optional pill when remaining width drops below `44px`.
-fn update_pill_width_budget(
-    sidebar_w: f32,
-    show_app_menu: bool,
-    show_pin: bool,
-    show_presets: bool,
-    control_h_md: f32,
-) -> Option<f32> {
-    let btn_count = 1.0
-        + f32::from(u8::from(show_app_menu))
-        + f32::from(u8::from(show_pin))
-        + f32::from(u8::from(show_presets));
-    let reserved = 12.0 + btn_count * control_h_md + (btn_count + 1.0) * 4.0;
-    let avail = sidebar_w - reserved;
-    (avail >= 44.0).then(|| avail.min(168.0))
 }
 
 /// Returns whether a matching-side windowed `Minimal` sidebar (`needs_controls_header`) has
@@ -235,7 +215,7 @@ fn build_sidebar_presets_button(
 /// drag area) in the unoccupied half opposite `render_minimal_window_controls` (`Pin` + OS window controls).
 pub(super) fn render_minimal_controls_crown(
     model: &Entity<WindowShell>,
-    sidebar_w: f32,
+    _sidebar_w: f32,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
@@ -248,10 +228,6 @@ pub(super) fn render_minimal_controls_crown(
 
     if platform::IS_MACOS {
         let left_reserve = macos_minimal_controls_width(ctrl_h) + 2.0;
-        let pill_room = sidebar_w - left_reserve - 2.0 * ctrl_h - 18.0;
-        let update_pill: Option<AnyElement> = (pill_room >= 52.0)
-            .then(|| render_update_pill_for(model, m, modal_open, t, "sb", pill_room.min(168.0)))
-            .flatten();
         div()
             .id("sidebar-window-controls-crown")
             .w_full()
@@ -278,16 +254,11 @@ pub(super) fn render_minimal_controls_crown(
                 }),
             )
             .child(div().flex_1().min_w(px(0.)).h_full())
-            .children(update_pill)
             .child(presets_btn)
             .child(settings_btn)
     } else {
         let right_reserve = windows_minimal_controls_width(ctrl_h) + 4.0;
         let app_menu_btn = build_sidebar_app_menu_button(model, m, modal_open, t);
-        let pill_room = sidebar_w - right_reserve - 3.0 * ctrl_h - 22.0;
-        let update_pill: Option<AnyElement> = (pill_room >= 52.0)
-            .then(|| render_update_pill_for(model, m, modal_open, t, "sb", pill_room.min(168.0)))
-            .flatten();
         let maximized = platform::is_window_maximized(window);
         div()
             .id("sidebar-window-controls-crown")
@@ -302,7 +273,6 @@ pub(super) fn render_minimal_controls_crown(
             .child(app_menu_btn)
             .child(settings_btn)
             .child(presets_btn)
-            .children(update_pill)
             .child(
                 div().relative().flex_1().min_w(px(0.)).h_full().child(
                     div()
@@ -323,7 +293,7 @@ pub(super) fn render_sidebar_entries(
     model: &Entity<WindowShell>,
     at_top: bool,
     floating: bool,
-    sidebar_w: f32,
+    _sidebar_w: f32,
     cx: &App,
 ) -> Stateful<Div> {
     let m = model.read(cx);
@@ -337,16 +307,6 @@ pub(super) fn render_sidebar_entries(
 
     let app_menu_btn =
         show_app_menu.then(|| build_sidebar_app_menu_button(model, m, modal_open, t));
-
-    let pill_max_w = update_pill_width_budget(
-        sidebar_w,
-        show_app_menu,
-        show_pin,
-        show_presets,
-        f32::from(t.control_h_md),
-    );
-    let update_pill =
-        pill_max_w.and_then(|max_w| render_update_pill_for(model, m, modal_open, t, "sb", max_w));
 
     let presets_btn = show_presets.then(|| build_sidebar_presets_button(model, m, modal_open, t));
     let pin_btn = show_pin.then(|| render_pin_button(model, m, "sb-win-pin", modal_open, false, t));
@@ -376,7 +336,6 @@ pub(super) fn render_sidebar_entries(
             d.border_t_1().border_color(t.line)
         })
         .children(app_menu_btn)
-        .children(update_pill)
         .child(div().flex_1().min_w(px(0.)))
         .child(
             div()
@@ -398,7 +357,7 @@ mod tests {
 
     use super::{
         SidebarEntriesPosition, can_merge_entries_into_controls_header,
-        resolve_sidebar_entries_position, update_pill_width_budget,
+        resolve_sidebar_entries_position,
     };
 
     #[test]
@@ -450,26 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn update_pill_budget_and_minimal_crown_merge_fit_narrow_and_standard_sidebars() {
-        // On ultra-narrow 160px Windows sidebar with all 4 buttons (AppMenu, Presets, Pin, Settings),
-        // the optional update pill yields cleanly (`None`) instead of clipping any action button.
-        assert_eq!(
-            update_pill_width_budget(160.0, true, true, true, 28.0),
-            None
-        );
-        let mac_narrow = update_pill_width_budget(160.0, false, true, true, 28.0)
-            .expect("macOS 160px sidebar fits 3 buttons + update pill");
-        assert!((44.0..=168.0).contains(&mac_narrow));
-        assert!(mac_narrow + 12.0 + 3.0 * 28.0 + 16.0 <= 160.0 + 0.01);
-
-        let mac_std = update_pill_width_budget(220.0, false, true, true, 28.0).unwrap();
-        let win_std = update_pill_width_budget(220.0, true, true, true, 28.0).unwrap();
-        assert!((44.0..=168.0).contains(&mac_std));
-        assert!((44.0..=168.0).contains(&win_std));
-        assert!(mac_std > win_std);
-        assert!(mac_std + 12.0 + 3.0 * 28.0 + 16.0 <= 220.0 + 0.01);
-        assert!(win_std + 12.0 + 4.0 * 28.0 + 20.0 <= 220.0 + 0.01);
-
+    fn minimal_crown_merge_fits_narrow_and_standard_sidebars() {
         let minimal = EffectiveShellConfig::preset(ResolvedChromeStyle::Minimal);
         // Windows right sidebar merges into top crown at >= 281px (1.0x) / >= 321px (1.35x),
         // falling back cleanly to the bottom strip on narrower widths without colliding with

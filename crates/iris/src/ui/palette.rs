@@ -6,7 +6,6 @@ use gpui::{
     App, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
-use iris_app::UpdaterState;
 use iris_core::bookmarks::PinnedBookmark;
 use iris_core::keymap;
 use iris_core::locale::UiLocale;
@@ -145,16 +144,6 @@ impl WindowShell {
             UiLocale::En => format!(
                 "{} (Clear frameless & plugin theme overrides)",
                 chrome::reset_appearance_label(loc)
-            ),
-        };
-        let update_sub = match loc {
-            UiLocale::ZhHans => format!(
-                "当前版本 v{} · 从 GitHub Releases 检查并准备最新正式版",
-                env!("CARGO_PKG_VERSION")
-            ),
-            UiLocale::En => format!(
-                "Current v{} · Check GitHub Releases for the latest release",
-                env!("CARGO_PKG_VERSION")
             ),
         };
         let sb_cur = super::strings::chrome::sidebar_mode_label(loc, self.catalog().sidebar_mode());
@@ -304,13 +293,6 @@ impl WindowShell {
         ]);
 
         let maintenance = vec![
-            PaletteEntry::new(
-                loc.pick("检查客户端更新", "Check for App Updates"),
-                loc.pick("更新", "Update"),
-                Host("check_updates"),
-            )
-            .sub(update_sub)
-            .kw("update release version gx gengxin"),
             PaletteEntry::new(
                 loc.pick("从 GitHub 安装插件…", "Install Plugin from GitHub…"),
                 loc.pick("插件", "Plugin"),
@@ -643,31 +625,6 @@ impl WindowShell {
                 + maintenance.len()
                 + 1,
         );
-        let loc = self.ui_locale();
-        if let UpdaterState::ReadyToRestart {
-            info,
-            can_replace_in_place: true,
-            ..
-        } = self.app.updater_state()
-        {
-            let title = match loc {
-                UiLocale::ZhHans => format!("立即重启并更新至 Iris v{}", info.version),
-                UiLocale::En => format!("Restart and Update to Iris v{}", info.version),
-            };
-            entries.push(
-                PaletteEntry::new(
-                    title,
-                    loc.pick("更新", "Update"),
-                    PaletteTarget::Host("apply_update"),
-                )
-                .sub(loc.pick(
-                    "新版本已完成 SHA-256 校验，立即原地替换并重新启动",
-                    "SHA-256 verified — replace in place and relaunch now",
-                ))
-                .kw("update restart gx"),
-            );
-        }
-
         entries.extend(top_context);
         entries.extend(primary_builtins);
         entries.extend(secondary_dynamic);
@@ -733,8 +690,6 @@ impl WindowShell {
                     self.open_settings_tab(Some(SettingsTab::Plugins));
                     self.notify_ui(cx);
                 }
-                "check_updates" => self.trigger_manual_update_check(cx),
-                "apply_update" => self.apply_ready_update_and_restart(cx),
                 "install_github_plugin" => {
                     if let Some(spec) = self.plugins().is_github_installing() {
                         let loc = self.ui_locale();

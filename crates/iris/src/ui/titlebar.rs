@@ -19,8 +19,6 @@ use gpui::{
     MouseButton, MouseDownEvent, ParentElement, Rgba, Stateful, StatefulInteractiveElement, Styled,
     Window, WindowControlArea, canvas, div, prelude::FluentBuilder, px, rgb,
 };
-use iris_app::UpdaterState;
-use iris_core::locale::UiLocale;
 use iris_core::settings::Side;
 
 use super::WindowShell;
@@ -132,7 +130,6 @@ pub(super) fn render_titlebar(
     let mut settings_btn = Some(render_settings_button(model, m, modal_open, t).into_any_element());
     let mut pin_btn =
         Some(render_pin_button(model, m, "win-pin", modal_open, false, t).into_any_element());
-    let update_pill = render_update_pill(model, m, modal_open, t);
     let compact_preset = win_w / t.ui_scale.max(1.0) < 680.;
     let preset_pill = render_preset_pill(model, m, modal_open, compact_preset, t);
 
@@ -169,7 +166,6 @@ pub(super) fn render_titlebar(
             .items_center()
             .gap(px(4.))
             .pr(px(10.))
-            .children(update_pill)
             .child(preset_pill)
             .children(right_tool_elements);
 
@@ -201,7 +197,6 @@ pub(super) fn render_titlebar(
             .items_center()
             .gap(px(4.))
             .pr(px(4.))
-            .children(update_pill)
             .child(preset_pill)
             .children(right_tool_elements);
 
@@ -942,14 +937,6 @@ fn render_title_breadcrumb(
     )
 }
 
-fn render_update_pill(
-    model: &Entity<WindowShell>,
-    m: &WindowShell,
-    modal_open: bool,
-    t: ThemeTokens,
-) -> Option<AnyElement> {
-    render_update_pill_for(model, m, modal_open, t, "win", 168.)
-}
 
 fn render_preset_pill(
     model: &Entity<WindowShell>,
@@ -1071,175 +1058,6 @@ fn render_preset_pill(
         .into_any_element()
 }
 
-pub(in crate::ui) fn render_update_pill_for(
-    model: &Entity<WindowShell>,
-    m: &WindowShell,
-    modal_open: bool,
-    t: ThemeTokens,
-    id_prefix: &'static str,
-    max_w: f32,
-) -> Option<AnyElement> {
-    let state = m.app.updater_state();
-    let loc = m.ui_locale();
-    #[derive(Clone, Copy)]
-    enum PillAction {
-        Restart,
-        Download,
-        OpenSettings,
-    }
-
-    let (id, glyph, label, tooltip_text, highlight, action) = match state {
-        UpdaterState::ReadyToRestart {
-            info,
-            can_replace_in_place,
-            ..
-        } => {
-            if *can_replace_in_place {
-                let lbl = match loc {
-                    UiLocale::ZhHans => format!("v{} 就绪 · 重启更新", info.version),
-                    UiLocale::En => format!("v{} Ready · Restart", info.version),
-                };
-                (
-                    "win-upd-ready",
-                    Icon::ArrowUp,
-                    lbl,
-                    loc.pick(
-                        "新版本已完成 SHA-256 校验，点击立即替换并重启 Iris",
-                        "SHA-256 verified — click to replace and restart Iris",
-                    ),
-                    true,
-                    PillAction::Restart,
-                )
-            } else {
-                let lbl = match loc {
-                    UiLocale::ZhHans => format!("新版本 v{}", info.version),
-                    UiLocale::En => format!("Update v{}", info.version),
-                };
-                (
-                    "win-upd-staged",
-                    Icon::ArrowUp,
-                    lbl,
-                    loc.pick(
-                        "新版本已下载完成，点击定位更新包",
-                        "Update downloaded — click to reveal package",
-                    ),
-                    true,
-                    PillAction::Restart,
-                )
-            }
-        }
-        UpdaterState::Available {
-            info,
-            can_replace_in_place,
-            ..
-        } => {
-            let lbl = match loc {
-                UiLocale::ZhHans => format!("新版本 v{}", info.version),
-                UiLocale::En => format!("Update v{}", info.version),
-            };
-            (
-                "win-upd-avail",
-                Icon::ArrowUp,
-                lbl,
-                if *can_replace_in_place {
-                    loc.pick(
-                        "发现新版本，点击后台下载并准备更新",
-                        "Update available — click to download in background",
-                    )
-                } else {
-                    loc.pick(
-                        "发现新版本，点击打开更新设置",
-                        "Update available — click to open Update Settings",
-                    )
-                },
-                true,
-                if *can_replace_in_place {
-                    PillAction::Download
-                } else {
-                    PillAction::OpenSettings
-                },
-            )
-        }
-        UpdaterState::Downloading {
-            info,
-            downloaded_bytes,
-            total_bytes,
-            is_delta,
-        } => {
-            let label = if let Some(total) = total_bytes.filter(|&tot| tot > 0) {
-                let pct = (downloaded_bytes.saturating_mul(100) / total).min(100);
-                match loc {
-                    UiLocale::ZhHans => format!("更新 {pct}%"),
-                    UiLocale::En => format!("Updating {pct}%"),
-                }
-            } else {
-                match loc {
-                    UiLocale::ZhHans => format!("下载 v{}…", info.version),
-                    UiLocale::En => format!("Downloading v{}…", info.version),
-                }
-            };
-            (
-                "win-upd-dl",
-                Icon::Refresh,
-                label,
-                if *is_delta {
-                    loc.pick(
-                        "正在后台下载并校验增量更新包，点击查看进度",
-                        "Downloading and verifying incremental update — click for details",
-                    )
-                } else {
-                    loc.pick(
-                        "正在后台下载并校验更新包，点击查看进度",
-                        "Downloading and verifying update — click for details",
-                    )
-                },
-                false,
-                PillAction::OpenSettings,
-            )
-        }
-        _ => return None,
-    };
-
-    let elem_id = gpui::SharedString::from(format!("{id_prefix}-{id}"));
-    Some(
-        div()
-            .id(elem_id)
-            .flex_shrink()
-            .min_w(px(0.))
-            .max_w(px(max_w))
-            .h(px((f32::from(t.control_h_sm) - 2.).max(22.)))
-            .px(px(7.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .rounded(t.radius_md)
-            .border_1()
-            .border_color(if highlight { t.accent } else { t.line_strong })
-            .bg(if highlight { t.selected } else { t.panel })
-            .tooltip(tip(tooltip_text, None))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(modal_open, |d| d.opacity(0.45).cursor_default())
-            .when(!modal_open, |d| {
-                d.cursor_pointer()
-                    .hover(|s| s.bg(t.hover).border_color(t.accent))
-                    .on_click(model_listener(model, move |this, _, _, cx| {
-                        this.overlays.close_app_menu();
-                        match action {
-                            PillAction::Restart => this.apply_ready_update_and_restart(cx),
-                            PillAction::Download => this.trigger_update_download(cx),
-                            PillAction::OpenSettings => this.open_update_settings(cx),
-                        }
-                    }))
-            })
-            .child(icon(glyph, 11., t.accent))
-            .child(
-                ellipsis_text(label)
-                    .text_size(t.text_sm)
-                    .text_color(if highlight { t.text } else { t.text_muted }),
-            )
-            .into_any_element(),
-    )
-}
 
 #[derive(Clone, Copy)]
 struct WinCaptionStyle {

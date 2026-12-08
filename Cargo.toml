@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/iris-mpv", "crates/iris-api", "crates/iris-base", "crates/iris-core", "crates/iris-updater", "crates/iris-plugin-host", "crates/iris-app", "crates/iris"]
+members = ["crates/iris-mpv", "crates/iris-api", "crates/iris-base", "crates/iris-core", "crates/iris-plugin-host", "crates/iris-app", "crates/iris"]
 default-members = ["crates/iris"]
 
 [workspace.package]

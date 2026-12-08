@@ -20,14 +20,12 @@ use iris_core::locale::{AppLocale, UiLocale};
 use iris_core::player::{Command, Session, SessionUpdate};
 use iris_core::settings::Settings;
 use iris_plugin_host::PluginHost;
-use iris_updater::{UpdaterEvent, UpdaterState};
 
 use crate::catalog::CatalogController;
 use crate::playback::{
     PlaybackOrchestrator, PlaybackView, SessionPort, VideoAttachSlot, WindowShutdownCoordinator,
 };
 use crate::plugins::{PluginContext, PluginController};
-use crate::updater::{UpdateApplyAction, UpdaterController, UpdaterTransition};
 use crate::workbench::{StartupWorkbench, WindowStateSnapshot, WorkbenchController};
 
 pub use catalog_ops::MediaOpenCommit;
@@ -47,7 +45,6 @@ pub struct AppModel<S = Session> {
     pub(crate) catalog: CatalogController,
     pub(crate) plugins: PluginController,
     pub(crate) workbench: WorkbenchController,
-    pub(crate) updater: UpdaterController,
     pub(crate) system_locale_tag: Option<String>,
     pub(crate) active_locale: UiLocale,
 }
@@ -85,7 +82,6 @@ impl AppModel<Session> {
             now,
         );
         let mut model = Self::from_parts(playback, catalog, plugins, workbench);
-        model.updater = UpdaterController::live();
         model.plugins.enable_github_updater();
         model.apply_startup_session_settings();
         Ok((model, session_rx, plugin_wake_rx))
@@ -112,7 +108,6 @@ impl<S> AppModel<S> {
             catalog,
             plugins,
             workbench,
-            updater: UpdaterController::disabled(),
             system_locale_tag: None,
             active_locale: UiLocale::default(),
         }
@@ -154,38 +149,7 @@ impl<S> AppModel<S> {
         self.playback.set_locale(locale);
         self.catalog.set_locale(locale);
         self.plugins.set_locale(locale);
-        self.updater.set_locale(locale);
         self.workbench.set_resolved_locale(locale);
-    }
-
-    pub fn set_updater_controller(&mut self, mut updater: UpdaterController) {
-        updater.set_locale(self.active_locale);
-        self.updater = updater;
-    }
-
-    pub fn take_updater_receiver(&mut self) -> Option<UnboundedReceiver<UpdaterEvent>> {
-        self.updater.take_receiver()
-    }
-
-    pub fn updater_state(&self) -> &UpdaterState {
-        self.updater.state()
-    }
-
-    pub fn check_for_updates(&mut self, manual: bool, now: Instant) -> bool {
-        let mode = self.workbench.settings.auto_update;
-        self.updater.check_for_updates(manual, mode, now)
-    }
-
-    pub fn download_available_update(&mut self) -> bool {
-        self.updater.download_available()
-    }
-
-    pub fn on_updater_event(&mut self, event: UpdaterEvent) -> UpdaterTransition {
-        self.updater.apply_event(event)
-    }
-
-    pub fn prepare_update_relaunch(&self) -> UpdateApplyAction {
-        self.updater.prepare_relaunch()
     }
 
     pub fn playback(&self) -> &PlaybackOrchestrator<S> {
@@ -255,9 +219,8 @@ impl<S: SessionPort> AppModel<S> {
         }
     }
 
-    /// Phase 1a of two-phase native window shutdown: stops `WindowSession`, `PluginHost`, and background updater.
+    /// Phase 1a of two-phase native window shutdown: stops `WindowSession` and `PluginHost`.
     pub fn shutdown_plugins(&self) {
-        self.updater.shutdown();
         self.plugins.shutdown();
     }
 
@@ -316,14 +279,12 @@ impl<S: SessionPort> AppModel<S> {
             catalog,
             plugins,
             workbench,
-            updater,
             ..
         } = self;
         coordinator.run_once(
             disable_sleep_preventer,
             release_media_keys,
             || {
-                updater.shutdown();
                 plugins.shutdown();
             },
             || {

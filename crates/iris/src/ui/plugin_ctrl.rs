@@ -770,6 +770,33 @@ impl WindowShell {
         self.apply_plugin_outcome(out, Some(window), cx);
         self.notify_ui(cx);
     }
+
+    /// Periodically checks GitHub plugins for updates. The old client auto-updater
+    /// used to piggy-back on this schedule; only the plugin check remains.
+    pub(super) fn start_plugin_update_schedule(&self, cx: &mut Context<Self>) {
+        const STARTUP_DELAY: Duration = Duration::from_secs(3);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STARTUP_DELAY).await;
+            loop {
+                let alive = this
+                    .update(cx, |this, cx| {
+                        let now = Instant::now();
+                        let (started, _) = this.app.check_github_plugin_updates(false, None, now);
+                        if started && this.overlays.settings_open {
+                            this.notify_ui(cx);
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(iris_app::PLUGIN_AUTO_CHECK_INTERVAL)
+                    .await;
+            }
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]

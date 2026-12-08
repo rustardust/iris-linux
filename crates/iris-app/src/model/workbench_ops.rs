@@ -419,30 +419,8 @@ impl<S> AppModel<S> {
         next
     }
 
-    pub fn set_auto_update_mode(
-        &mut self,
-        mode: AutoUpdateMode,
-        now: Instant,
-    ) -> Option<WorkbenchDomainChanges> {
-        let mut changes = self.workbench.set_auto_update_mode(mode);
-        match mode {
-            AutoUpdateMode::AutoDownload => {
-                if changes.is_some() && !self.updater.download_available() {
-                    let _ = self.updater.check_for_updates(false, mode, now);
-                }
-            }
-            AutoUpdateMode::NotifyOnly => {
-                if changes.is_some() {
-                    let _ = self.updater.check_for_updates(false, mode, now);
-                }
-            }
-            AutoUpdateMode::Off => {
-                if self.updater.cancel_and_reset() && changes.is_none() {
-                    changes = Some(WorkbenchDomainChanges::changed());
-                }
-            }
-        }
-        changes
+    pub fn set_auto_update_mode(&mut self, mode: AutoUpdateMode) -> Option<WorkbenchDomainChanges> {
+        self.workbench.set_auto_update_mode(mode)
     }
 }
 
@@ -557,7 +535,6 @@ impl<S: SessionPort> AppModel<S> {
         selection: BackupSelection,
         now: Instant,
     ) -> Result<(BackupImportOutcome, PluginBatchOutcome), BackupError> {
-        let prev_auto_update = self.workbench.settings.auto_update;
         let prev_active_preset = self.workbench.settings.active_preset.clone();
         let mut outcome = self.workbench.import_profile_bundle_bytes(
             bytes,
@@ -619,31 +596,6 @@ impl<S: SessionPort> AppModel<S> {
                     outcome.workbench.theme_changed = true;
                     outcome.workbench.layout_changed = true;
                 }
-            }
-            // Reconcile updater lifecycle against restored `settings.auto_update`.
-            match active_settings.auto_update {
-                AutoUpdateMode::Off => {
-                    if self.updater.cancel_and_reset() {
-                        outcome.workbench.changed = true;
-                    }
-                }
-                AutoUpdateMode::AutoDownload
-                    if prev_auto_update != AutoUpdateMode::AutoDownload =>
-                {
-                    if !self.updater.download_available() {
-                        let _ = self.updater.check_for_updates(
-                            false,
-                            AutoUpdateMode::AutoDownload,
-                            now,
-                        );
-                    }
-                }
-                AutoUpdateMode::NotifyOnly if prev_auto_update == AutoUpdateMode::Off => {
-                    let _ = self
-                        .updater
-                        .check_for_updates(false, AutoUpdateMode::NotifyOnly, now);
-                }
-                _ => {}
             }
             if self.reconcile_missing_plugin_theme() {
                 outcome.workbench.theme_changed = true;

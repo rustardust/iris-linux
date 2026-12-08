@@ -196,6 +196,7 @@ pub(crate) enum MediaKey {
     Seek(f64),
 }
 
+#[allow(dead_code)]
 pub(crate) struct NowPlaying<'a> {
     pub(crate) title: std::borrow::Cow<'a, str>,
     pub(crate) is_video: bool,

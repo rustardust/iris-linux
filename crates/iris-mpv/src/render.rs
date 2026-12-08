@@ -200,7 +200,7 @@ impl RenderContext {
         debug_assert!(stride >= width as usize * 4);
         debug_assert!(buf.len() >= stride * height as usize);
         let mut size = [width, height];
-        let mut format = c"bgr0".as_ptr() as *mut c_void;
+        let format = c"bgr0".as_ptr() as *mut c_void;
         let mut stride_val = stride;
         let mut ptr_val = buf.as_mut_ptr().cast::<c_void>();
         let mut block: c_int = 0;

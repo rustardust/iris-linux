@@ -24,7 +24,6 @@ use super::super::strings::settings as s_str;
 use super::super::views::model_listener;
 use super::backup::render_backup_section;
 use super::file_associations::render_file_associations_section;
-use super::updates::render_update_section;
 use crate::platform::{IS_MACOS, reveal_in_file_manager_label};
 use crate::theme::{ThemeFonts, ThemeTokens};
 
@@ -333,13 +332,6 @@ pub(super) fn settings_general(
             .child(startup_window_section(
                 model,
                 s.remember_window_size,
-                loc,
-                t,
-            ))
-            .child(render_update_section(
-                model,
-                s.auto_update,
-                m.app.updater_state(),
                 loc,
                 t,
             ))

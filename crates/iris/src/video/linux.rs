@@ -424,7 +424,7 @@ impl VideoSurfaceBackend for LinuxVideoSurface {
                     }
                     let _ = worker_frame_tx.try_send(());
                     // SAFETY: same current context; tells mpv the frame was presented.
-                    unsafe { ctx.report_swap() };
+                    ctx.report_swap();
                 }
             },
         )?;

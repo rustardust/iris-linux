@@ -41,7 +41,6 @@ mod sidebar;
 mod state;
 pub(crate) mod strings;
 mod titlebar;
-mod updater_ctrl;
 mod vfs_ctrl;
 mod viewport;
 mod viewport_cards;
@@ -101,7 +100,6 @@ pub(in crate::ui) struct WindowShell {
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
     _plugin_events: Task<()>,
-    _updater_events: Task<()>,
 }
 
 impl WindowShell {
@@ -290,21 +288,6 @@ impl WindowShell {
             }
         });
 
-        let mut updater_rx = app.take_updater_receiver();
-        let updater_events = cx.spawn(async move |this, cx| {
-            let Some(ref mut rx) = updater_rx else {
-                return;
-            };
-            while let Some(ev) = rx.next().await {
-                if this
-                    .update(cx, |this, cx| this.on_updater_event(ev, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-
         let pinch_monitor = PinchMonitor::attach(window).map(|(monitor, mut pinch_rx)| {
             cx.spawn(async move |this, cx| {
                 while let Some(ev) = pinch_rx.next().await {
@@ -426,7 +409,6 @@ impl WindowShell {
             _subscriptions: subscriptions,
             _events: events,
             _plugin_events: plugin_events,
-            _updater_events: updater_events,
         }
     }
 
@@ -454,7 +436,7 @@ impl WindowShell {
         self.open_paths_in(initial, Some(window), cx);
         self.sync_view_timer(cx);
         self.sync_window_and_viewport(window, cx);
-        self.start_updater_schedule(cx);
+        self.start_plugin_update_schedule(cx);
     }
 
     #[inline]

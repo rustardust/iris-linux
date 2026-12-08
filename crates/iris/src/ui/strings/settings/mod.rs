@@ -703,16 +703,15 @@ pub(in crate::ui) fn cleared_progress_toast(loc: UiLocale, count: usize) -> Stri
 mod tests {
     use iris_app::DiagnosticSource;
     use iris_core::locale::{AppLocale, UiLocale};
-    use iris_core::settings::{AutoUpdateMode, ResolvedChromeStyle};
+    use iris_core::settings::ResolvedChromeStyle;
 
     use super::{
         AppearanceView, GeneralView, LANGUAGE_ROW_TITLE, SETTINGS_SEARCH_INDEX, SettingsSubView,
-        appearance_view_label, auto_update_options, auto_update_policy_hint,
-        chrome_style_pref_options, config_paths_section_label, fit_window_to_video_options,
+        appearance_view_label, chrome_style_pref_options, config_paths_section_label, fit_window_to_video_options,
         general_view_label, history_cleanup_section_label, language_row_desc,
         locale_switched_toast, media, osd_anchor_options, prune_missing_btn, pruned_missing_toast,
         resolved_chrome_style_label, search_target_badge, side_options, sub_view_label, tab_label,
-        update_idle_desc, window_startup_copy, window_startup_options, workspace,
+        window_startup_copy, window_startup_options, workspace,
     };
     use crate::ui::settings::SETTINGS_TABS;
     use crate::ui::state::SettingsTab;
@@ -856,15 +855,6 @@ mod tests {
             assert!(!locale_switched_toast(UiLocale::ZhHans, pref).is_empty());
             assert!(!locale_switched_toast(UiLocale::En, pref).is_empty());
         }
-        for mode in [
-            AutoUpdateMode::AutoDownload,
-            AutoUpdateMode::NotifyOnly,
-            AutoUpdateMode::Off,
-        ] {
-            let en = update_idle_desc(UiLocale::En, mode);
-            assert!(!update_idle_desc(UiLocale::ZhHans, mode).is_empty());
-            assert!(!en.is_empty() && !has_cjk(en));
-        }
         for style in [
             ResolvedChromeStyle::Standard,
             ResolvedChromeStyle::Floating,
@@ -875,14 +865,9 @@ mod tests {
             assert!(!resolved_chrome_style_label(UiLocale::ZhHans, style).is_empty());
             assert!(!en.is_empty() && !has_cjk(en));
         }
-        for lbl in auto_update_options(UiLocale::En)
+        for lbl in chrome_style_pref_options(UiLocale::En)
             .into_iter()
             .map(|(l, _)| l)
-            .chain(
-                chrome_style_pref_options(UiLocale::En)
-                    .into_iter()
-                    .map(|(l, _)| l),
-            )
             .chain(
                 fit_window_to_video_options(UiLocale::En)
                     .into_iter()
@@ -922,9 +907,6 @@ mod tests {
             let lang_en = language_row_desc(UiLocale::En, is_macos);
             let lang_zh = language_row_desc(UiLocale::ZhHans, is_macos);
             assert!(!lang_en.is_empty() && !has_cjk(lang_en) && !lang_zh.is_empty());
-            let upd_en = auto_update_policy_hint(UiLocale::En, is_macos);
-            let upd_zh = auto_update_policy_hint(UiLocale::ZhHans, is_macos);
-            assert!(!upd_en.is_empty() && !has_cjk(upd_en) && !upd_zh.is_empty());
             let shot_en = media::screenshot_dir_desc(UiLocale::En, "", is_macos);
             let shot_zh = media::screenshot_dir_desc(UiLocale::ZhHans, "", is_macos);
             assert!(!shot_en.is_empty() && !has_cjk(&shot_en) && !shot_zh.is_empty());
@@ -934,13 +916,11 @@ mod tests {
             if is_macos {
                 assert!(ph.contains("⌘P"));
                 assert!(lang_en.contains("native menu"));
-                assert!(upd_en.contains("macOS"));
                 assert!(shot_en.contains("Desktop") && !shot_en.contains("Pictures"));
                 assert!(wheel_t.contains('⌘') && !wheel_t.contains("Ctrl"));
             } else {
                 assert!(ph.contains("Ctrl+P") && !ph.contains('⌘'));
                 assert!(!lang_en.contains("native menu"));
-                assert!(!upd_en.contains("macOS") && !upd_zh.contains("xattr"));
                 assert!(shot_en.contains("Pictures") && !shot_en.contains("Desktop"));
                 assert!(wheel_t.contains("Ctrl") && !wheel_t.contains('⌘'));
             }

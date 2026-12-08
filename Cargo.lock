@@ -3227,7 +3227,6 @@ dependencies = [
  "iris-base",
  "iris-core",
  "iris-plugin-host",
- "iris-updater",
  "log",
  "ring",
  "serde",
@@ -3314,22 +3313,6 @@ dependencies = [
  "wasmtime",
  "wat",
  "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "iris-updater"
-version = "0.0.24"
-dependencies = [
- "anyhow",
- "base64",
- "futures",
- "iris-base",
- "log",
- "ring",
- "serde",
- "serde_json",
- "url",
  "zip",
 ]
 

@@ -752,7 +752,6 @@ fn stream_meta_playlist_search_scoped_guards_and_consent_isolation_contracts() {
 #[test]
 fn locale_preference_resolves_and_propagates_across_controllers() {
     use iris_core::locale::{AppLocale, UiLocale};
-    use iris_updater::{UpdaterEvent, UpdaterState};
 
     let dir = TempAppDir::new("locale");
     let trace = Rc::new(RefCell::new(Vec::new()));
@@ -779,14 +778,6 @@ fn locale_preference_resolves_and_propagates_across_controllers() {
         Some("Speed · 1.50×")
     );
     assert_eq!(app.catalog().sidebar_header_title(), "Local Folder");
-    let tr = app.on_updater_event(UpdaterEvent::StateChanged(UpdaterState::UpToDate {
-        current_version: "0.0.10".into(),
-        manual: true,
-    }));
-    assert_eq!(
-        tr.toast.as_ref().map(|(msg, _)| msg.as_str()),
-        Some("Already up to date (v0.0.10)")
-    );
 
     // Explicit ZhHans overrides en-US system tag and marks locale_changed.
     let changes = app.set_locale(AppLocale::ZhHans).expect("locale changed");

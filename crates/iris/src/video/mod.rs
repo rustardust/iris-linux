@@ -25,6 +25,7 @@ pub(super) trait VideoSurfaceBackend: Sized {
         recovery: VideoRecoveryHandle,
     ) -> Result<(Self, UnboundedReceiver<VideoReset>)>;
 
+    #[allow(dead_code)]
     fn request_redraw(&self);
 
     fn set_frame(&self, x: f64, y: f64, w: f64, h: f64);

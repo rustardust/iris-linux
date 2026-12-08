@@ -8,7 +8,6 @@ pub mod i18n;
 pub mod model;
 pub mod playback;
 pub mod plugins;
-pub mod updater;
 pub mod workbench;
 
 pub use iris_core::locale::{AppLocale, UiLocale};
@@ -22,7 +21,6 @@ pub use catalog::{
     load_playlist_from_path, parse_direct_stream_input, parse_direct_stream_input_for,
     plan_open_paths, playlist_entries_to_queue_items, resolve_queue_paths,
 };
-pub use iris_updater::{UpdaterEvent, UpdaterState};
 pub use model::{
     AppModel, EffectiveShellConfig, MediaOpenCommit, PresetDeleteOutcome, PresetSaveOutcome,
     PresetSwitchOutcome, ResetAppearanceOutcome, ThemeSelectError,
@@ -55,7 +53,6 @@ pub use plugins::{
     plugin_theme_status_for, remote_search_query, resolve_playlist_current, run_view_timer,
     should_record_progress, should_suppress_playback_error_toast,
 };
-pub use updater::{AUTO_CHECK_INTERVAL, UpdateApplyAction, UpdaterController, UpdaterTransition};
 pub use workbench::{
     BackupImportOutcome, FitWindowRect, InitialWindowMode, InitialWindowState, MIN_WINDOW_SIZE,
     PresetDeleteStep, PresetSaveStep, PresetSwitchStep, ResizeEdge, ShortcutRecordOutcome,
