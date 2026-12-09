@@ -937,7 +937,6 @@ fn render_title_breadcrumb(
     )
 }
 
-
 fn render_preset_pill(
     model: &Entity<WindowShell>,
     m: &WindowShell,
@@ -1057,7 +1056,6 @@ fn render_preset_pill(
         )
         .into_any_element()
 }
-
 
 #[derive(Clone, Copy)]
 struct WinCaptionStyle {

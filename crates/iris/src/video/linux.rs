@@ -77,12 +77,7 @@ unsafe extern "C" {
         share_context: EGLContext,
         attrib_list: *const i32,
     ) -> EGLContext;
-    fn eglMakeCurrent(
-        dpy: EGLDisplay,
-        draw: EGLSurface,
-        read: EGLSurface,
-        ctx: EGLContext,
-    ) -> u32;
+    fn eglMakeCurrent(dpy: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> u32;
     fn eglGetProcAddress(name: *const c_char) -> *mut c_void;
     fn eglDestroySurface(dpy: EGLDisplay, surface: EGLSurface) -> u32;
     fn eglDestroyContext(dpy: EGLDisplay, ctx: EGLContext) -> u32;
@@ -172,7 +167,8 @@ impl GlSurface {
                 0,
                 EGL_NONE,
             ];
-            let mut context = eglCreateContext(display, config, ptr::null_mut(), ctx_attribs.as_ptr());
+            let mut context =
+                eglCreateContext(display, config, ptr::null_mut(), ctx_attribs.as_ptr());
             if context.is_null() {
                 let fallback = [EGL_NONE];
                 context = eglCreateContext(display, config, ptr::null_mut(), fallback.as_ptr());
@@ -180,10 +176,7 @@ impl GlSurface {
             if context.is_null() {
                 eglDestroySurface(display, surface);
                 eglTerminate(display);
-                return Err(format!(
-                    "eglCreateContext failed (0x{:x})",
-                    eglGetError()
-                ));
+                return Err(format!("eglCreateContext failed (0x{:x})", eglGetError()));
             }
             if eglMakeCurrent(display, surface, surface, context) == EGL_FALSE {
                 eglDestroyContext(display, context);
@@ -225,7 +218,10 @@ impl GlSurface {
             let old = std::mem::replace(&mut self.surface, surface);
             eglDestroySurface(self.display, old);
             if eglMakeCurrent(self.display, self.surface, self.surface, self.context) == EGL_FALSE {
-                return Err(format!("eglMakeCurrent(resize) failed (0x{:x})", eglGetError()));
+                return Err(format!(
+                    "eglMakeCurrent(resize) failed (0x{:x})",
+                    eglGetError()
+                ));
             }
             self.size = (width, height);
             Ok(())
@@ -248,7 +244,12 @@ impl Drop for GlSurface {
     fn drop(&mut self) {
         // SAFETY: tearing down the handles created by `GlSurface::new` exactly once.
         unsafe {
-            eglMakeCurrent(self.display, ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+            eglMakeCurrent(
+                self.display,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
             eglDestroyContext(self.display, self.context);
             eglDestroySurface(self.display, self.surface);
             eglTerminate(self.display);
@@ -315,9 +316,8 @@ impl VideoSurfaceBackend for LinuxVideoSurface {
         let mut worker_frame_tx = frame_tx;
         let update_wake = wake.clone();
         let worker_mpv = mpv.clone();
-        let worker = iris_base::rt::spawn_thread(
-            iris_base::rt::ThreadRole::VideoSurface,
-            move || {
+        let worker =
+            iris_base::rt::spawn_thread(iris_base::rt::ThreadRole::VideoSurface, move || {
                 let mut gl = match GlSurface::new(16, 9) {
                     Ok(gl) => gl,
                     Err(err) => {
@@ -360,7 +360,11 @@ impl VideoSurfaceBackend for LinuxVideoSurface {
                         Err(_) => break,
                     };
                     let scale = worker_shared.scale.lock().map(|s| *s).unwrap_or(1.0);
-                    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+                    let scale = if scale.is_finite() && scale > 0.0 {
+                        scale
+                    } else {
+                        1.0
+                    };
                     let w = (lw * scale).round().clamp(0.0, MAX_DIM as f64) as i32;
                     let h = (lh * scale).round().clamp(0.0, MAX_DIM as f64) as i32;
                     if w < 2 || h < 2 {
@@ -426,8 +430,7 @@ impl VideoSurfaceBackend for LinuxVideoSurface {
                     // SAFETY: same current context; tells mpv the frame was presented.
                     ctx.report_swap();
                 }
-            },
-        )?;
+            })?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => {}
             Ok(Err(err)) => anyhow::bail!("linux video init failed: {err}"),

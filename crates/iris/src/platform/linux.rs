@@ -61,9 +61,7 @@ impl SleepPreventer {
             {
                 self.child = Some(child);
             }
-        } else if !active
-            && let Some(mut child) = self.child.take()
-        {
+        } else if !active && let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -143,12 +141,7 @@ pub(crate) fn prepare_set_window_bounds(
     None
 }
 
-pub(crate) fn sync_fullscreen_shell(
-    _window: &Window,
-    _fullscreen: bool,
-    _always_on_top: bool,
-) {
-}
+pub(crate) fn sync_fullscreen_shell(_window: &Window, _fullscreen: bool, _always_on_top: bool) {}
 
 pub(crate) fn titlebar_double_click(window: &Window) {
     window.zoom_window();

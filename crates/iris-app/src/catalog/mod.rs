@@ -24,9 +24,9 @@ use iris_core::catalog::{CatalogItem, LocalDirectory, MediaFilter, PlayQueue, Si
 use iris_core::library::{ScanResult, SortBy, SortOrder};
 use iris_core::locale::UiLocale;
 use iris_core::media_uri::MediaUri;
-use iris_core::store::{QueueStore, Store};
+use iris_core::store::{AnnotationError, AnnotationSnapshot, AnnotationTarget, QueueStore, Store};
 
-use crate::plugins::{ActiveSource, PluginController};
+use crate::sources::ActiveSource;
 
 pub use navigation::{
     BookmarkAction, DirectStreamTarget, OpenBatchPlan, OpenMediaBatchAction, StepAction,
@@ -54,17 +54,8 @@ use sync::{BuiltRowsKey, BuiltSourceBase, BuiltSourceKey, CatalogItemSlot};
 /// folders, `MediaSource` plugins, and favorites.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DirRow {
-    Up {
-        parent_local: Option<PathBuf>,
-        parent_plugin: Option<(String, String, Option<String>)>,
-    },
+    Up { parent_local: Option<PathBuf> },
     Item(CatalogItem),
-    LoadMore {
-        plugin_id: String,
-        source_id: String,
-        folder_id: Option<String>,
-        next_page: String,
-    },
 }
 
 /// Per-category item counts across the active catalog source and favorites store.
@@ -95,12 +86,10 @@ impl Drop for RemoteLoadCancel {
 /// and media-record persistence across an application window.
 pub struct CatalogController {
     sidebar_mode: SidebarMode,
-    active_source: ActiveSource,
     local_dir: LocalDirectory,
     filter: MediaFilter,
     sort_by: SortBy,
     sort_order: SortOrder,
-    plugin_sort_override: Option<(SortBy, SortOrder)>,
     search_query: String,
     rows: Vec<DirRow>,
     items: Vec<CatalogItem>,
@@ -170,12 +159,10 @@ impl CatalogController {
         let queue = queue_store.to_play_queue();
         Self {
             sidebar_mode,
-            active_source: ActiveSource::Local,
             local_dir: LocalDirectory::default(),
             filter: MediaFilter::All,
             sort_by,
             sort_order,
-            plugin_sort_override: None,
             search_query: String::new(),
             rows: Vec::new(),
             items: Vec::new(),
@@ -239,8 +226,10 @@ impl CatalogController {
         next
     }
 
+    /// The active catalog source. Remote plugin sources are gone, so this is always local.
     pub fn active_source(&self) -> &ActiveSource {
-        &self.active_source
+        static LOCAL: ActiveSource = ActiveSource::Local;
+        &LOCAL
     }
 
     pub fn local_dir(&self) -> &LocalDirectory {
@@ -259,13 +248,9 @@ impl CatalogController {
         self.sort_order
     }
 
-    /// Returns the effective sort mode for the active catalog view, or `None` when a
-    /// remote plugin source is displaying entries in its native server/feed order.
+    /// Returns the effective sort mode for the active catalog view.
     pub fn active_sort(&self) -> Option<(SortBy, SortOrder)> {
-        match self.active_source {
-            ActiveSource::Local => Some((self.sort_by, self.sort_order)),
-            ActiveSource::Plugin(_) => self.plugin_sort_override,
-        }
+        Some((self.sort_by, self.sort_order))
     }
 
     pub fn search_query(&self) -> &str {
@@ -332,6 +317,17 @@ impl CatalogController {
         &self.store
     }
 
+    pub fn annotation_target(&self) -> Result<AnnotationTarget, AnnotationError> {
+        self.store.annotation_target()
+    }
+
+    pub fn apply_annotation_snapshot(
+        &mut self,
+        snapshot: AnnotationSnapshot,
+    ) -> Result<(), AnnotationError> {
+        self.store.apply_annotation_snapshot(snapshot)
+    }
+
     pub fn last_save(&self) -> Instant {
         self.last_save
     }
@@ -357,29 +353,6 @@ impl CatalogController {
         &self.remote_work_slot
     }
 
-    /// Splits mutable borrows of [`Store`] and [`ActiveSource`] for [`crate::PluginContext`],
-    /// caller-paired with [`Self::reconcile_plugin_store_edits`] afterwards.
-    pub fn plugin_context_parts_mut(&mut self) -> (&mut Store, &mut ActiveSource) {
-        (&mut self.store, &mut self.active_source)
-    }
-
-    /// Executes `op` against [`PluginController`] with borrowed `store` and `active_source`,
-    /// automatically reconciling any `Store` dirty-bit or `ActiveSource` generation transitions.
-    pub fn with_plugin_parts<R>(
-        &mut self,
-        op: impl FnOnce(&mut Store, &mut ActiveSource) -> R,
-    ) -> R {
-        let was_plugin = !self.active_source.is_local();
-        let out = op(&mut self.store, &mut self.active_source);
-        if was_plugin && self.active_source.is_local() {
-            self.plugin_sort_override = None;
-            self.built_rows_key = None;
-            self.bump_dir_generation();
-        }
-        self.reconcile_plugin_store_edits();
-        out
-    }
-
     pub(crate) fn bump_dir_generation(&mut self) -> u64 {
         self.dir_generation = self.dir_generation.wrapping_add(1);
         self.active_local_refresh = None;
@@ -401,22 +374,6 @@ impl CatalogController {
                     },
                 )
             })
-    }
-
-    /// Synchronizes `LocationStore` and catalog rows from a [`crate::PluginDomainChanges`] batch.
-    pub fn apply_plugin_domain_changes(
-        &mut self,
-        d: crate::PluginDomainChanges,
-        plugins: &PluginController,
-        current_uri: Option<&MediaUri>,
-        current_local: Option<&Path>,
-    ) {
-        if d.locations_reloaded {
-            self.locations.reload();
-        }
-        if d.favorites_changed || d.catalog_changed {
-            self.rebuild_rows(plugins, current_uri, current_local);
-        }
     }
 }
 

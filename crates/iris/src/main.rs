@@ -29,8 +29,8 @@ use iris_core::{logging, media_uri::MediaUri, player::Session};
 
 fn cli_help(locale: UiLocale) -> &'static str {
     locale.pick(
-        "Iris 照片 / 视频播放器\n用法：iris [--] [本地文件或文件夹…]\n  --version  显示版本\n  --help     显示本说明\n  --check-plugin-runtime  校验内嵌 Wasm 运行时",
-        "Iris Photo / Video Player\nUsage: iris [--] [local files or folders...]\n  --version               Show version\n  --help                  Show this help message\n  --check-plugin-runtime  Verify embedded Wasm runtime",
+        "Iris 照片 / 视频播放器\n用法：iris [--] [本地文件或文件夹…]\n  --version  显示版本\n  --help     显示本说明",
+        "Iris Photo / Video Player\nUsage: iris [--] [local files or folders...]\n  --version   Show version\n  --help      Show this help message",
     )
 }
 
@@ -38,7 +38,6 @@ enum Invocation {
     Open(Vec<PathBuf>),
     Help,
     Version,
-    CheckPluginRuntime,
 }
 
 fn parse_args(
@@ -46,22 +45,6 @@ fn parse_args(
     locale: UiLocale,
 ) -> Result<Invocation, String> {
     let mut args = args.into_iter().peekable();
-    if args
-        .peek()
-        .is_some_and(|arg| arg == "--check-plugin-runtime")
-    {
-        args.next();
-        return if args.next().is_some() {
-            Err(locale
-                .pick(
-                    "--check-plugin-runtime 必须单独使用",
-                    "--check-plugin-runtime must be used by itself",
-                )
-                .into())
-        } else {
-            Ok(Invocation::CheckPluginRuntime)
-        };
-    }
     if let Some("--help" | "--version") = args.peek().and_then(|arg| arg.to_str()) {
         let help = args.next().unwrap() == "--help";
         return if args.peek().is_some() {
@@ -133,20 +116,6 @@ fn main() -> ExitCode {
         Ok(Invocation::Help) => return print_cli_line(format_args!("{}", cli_help(cli_locale))),
         Ok(Invocation::Version) => {
             return print_cli_line(format_args!("Iris {}", env!("CARGO_PKG_VERSION")));
-        }
-        Ok(Invocation::CheckPluginRuntime) => {
-            return match iris_plugin_host::check_embedded_runtime() {
-                Ok(receipt) => print_cli_line(format_args!("{receipt}")),
-                Err(error) => {
-                    attach_parent_console(true);
-                    let prefix = cli_locale.pick(
-                        "内嵌插件运行时校验失败",
-                        "Embedded plugin runtime check failed",
-                    );
-                    let _ = writeln!(io::stderr(), "Iris: {prefix}: {error:?}");
-                    ExitCode::FAILURE
-                }
-            };
         }
         Err(message) => {
             attach_parent_console(true);
@@ -360,8 +329,6 @@ fn run(initial: Vec<PathBuf>, _cli_locale: UiLocale) -> ExitCode {
             }
         };
 
-        let plugin_host =
-            iris_plugin_host::PluginHost::open_default(&startup.settings().disabled_plugins);
         let initial_tokens = theme::ThemeTokens::resolve_scaled(
             &startup.settings().theme_id,
             None,
@@ -402,7 +369,7 @@ fn run(initial: Vec<PathBuf>, _cli_locale: UiLocale) -> ExitCode {
             ..Default::default()
         };
         let window = match cx.open_window(options, move |window, cx| {
-            cx.new(|cx| ui::IrisWindow::new(session, plugin_host, startup, initial, window, cx))
+            cx.new(|cx| ui::IrisWindow::new(session, startup, initial, window, cx))
         }) {
             Ok(window) => window,
             Err(e) => {
@@ -467,11 +434,6 @@ mod tests {
         let parse =
             |args: &[&str]| parse_args(args.iter().copied().map(OsString::from), UiLocale::ZhHans);
         assert!(matches!(parse(&["--help"]), Ok(Invocation::Help)));
-        assert!(matches!(
-            parse(&["--check-plugin-runtime"]),
-            Ok(Invocation::CheckPluginRuntime)
-        ));
-        assert!(parse(&["--check-plugin-runtime", "clip.mp4"]).is_err());
         assert!(parse(&["--version", "clip.mp4"]).is_err());
         assert!(parse(&["clip.mp4", "--typo"]).is_err());
         assert!(parse(&["file://example.com/share/clip.mp4"]).is_err());

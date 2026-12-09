@@ -1,16 +1,32 @@
 //! Headless application orchestration layer (`iris-app`).
 //!
-//! Coordinates `iris-core` domain engines and the `iris-plugin-host` facade without
+//! Coordinates `iris-core` domain engines without
 //! depending on `gpui`, native windowing crates, or `iris-mpv` directly.
 
 pub mod catalog;
+pub mod events;
 pub mod i18n;
 pub mod model;
 pub mod playback;
-pub mod plugins;
+pub mod plugin_state;
+pub mod sources;
 pub mod workbench;
 
+pub use events::{
+    DEFAULT_PLUGIN_MEDIA_TITLE, DirtySlots, OpenUrlOutcome, PluginBatchOutcome,
+    PluginDomainChanges, PluginSideEffect, error_code_label, error_code_label_for,
+};
 pub use iris_core::locale::{AppLocale, UiLocale};
+pub use plugin_state::{
+    ActiveThemeSummary, AuditCapabilityGroup, DiagnosticSource, OverlayCue, OverlayFrame,
+    PluginController, PluginDiagnosticsSnapshot, PluginInfo, PluginLogEntry, PluginStatus,
+    PluginThemeOption, PluginThemeStatus, RegistryKind, api_to_resolved_chrome_style,
+};
+pub use sources::{
+    ActiveSource, ActiveStreamMeta, PluginSourceView, find_plugin_playlist_index,
+    remote_search_query, resolve_playlist_current, should_record_progress,
+    should_suppress_playback_error_toast,
+};
 
 pub use catalog::{
     BookmarkAction, CatalogController, CatalogCounts, CompletedFavoriteScan, DirRow,
@@ -38,20 +54,6 @@ pub use playback::{
     player_action_error_label_for, should_prevent_display_sleep, should_recover_after_gpu_reset,
     split_open_paths, track_label, track_label_for, video_eq_profile_label,
     video_eq_profile_label_for,
-};
-pub use plugins::{
-    ActiveSource, ActiveStreamMeta, AuditCapabilityGroup, CapabilityAuditEntry,
-    CapabilityAuditGroup, DEFAULT_PLUGIN_REGISTRY_URL, DiagnosticSource,
-    MAX_DIAGNOSTIC_LOGS_PER_PLUGIN, MAX_DIAGNOSTIC_PLUGINS, OpenUrlOutcome,
-    PLUGIN_AUTO_CHECK_INTERVAL, PendingHostAnnotation, PluginBatchOutcome, PluginContext,
-    PluginController, PluginDiagnosticsSnapshot, PluginDirectoryState, PluginDomainChanges,
-    PluginGithubCardState, PluginLogEntry, PluginModalState, PluginRegistry, PluginSideEffect,
-    PluginSourceView, PluginThemeOption, PluginThemeStatus, QuotaItem, RegistryEntry, RegistryKind,
-    StartedThumbnailFetch, ThumbKey, ThumbnailCache, ViewTimerSlot, api_to_resolved_chrome_style,
-    can_seek_skip_range, capability_audit_groups, error_code_label, error_code_label_for,
-    filtered_registry_entries, find_plugin_playlist_index, plugin_theme_options,
-    plugin_theme_status_for, remote_search_query, resolve_playlist_current, run_view_timer,
-    should_record_progress, should_suppress_playback_error_toast,
 };
 pub use workbench::{
     BackupImportOutcome, FitWindowRect, InitialWindowMode, InitialWindowState, MIN_WINDOW_SIZE,

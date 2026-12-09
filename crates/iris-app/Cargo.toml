@@ -10,7 +10,7 @@ license.workspace = true
 workspace = true
 
 [features]
-devtools = ["iris-core/devtools", "iris-plugin-host/devtools"]
+devtools = ["iris-core/devtools"]
 
 [dependencies]
 anyhow.workspace = true
@@ -18,13 +18,9 @@ futures.workspace = true
 iris-api = { path = "../iris-api" }
 iris-base = { path = "../iris-base" }
 iris-core = { path = "../iris-core" }
-iris-plugin-host = { path = "../iris-plugin-host" }
 log.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-ring.workspace = true
-wat = "1"
-zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }

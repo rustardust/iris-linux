@@ -1,6 +1,7 @@
 //! Scrubbable timeline: live stream indicator, buffered segment,
 //! chapter tick marks, and hover timestamp/chapter preview bubble.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
@@ -144,7 +145,7 @@ impl WindowShell {
             return;
         }
         self.overlays.close_app_menu();
-        let (kind, loaded, is_live, can_share, has_uri, time_pos) = {
+        let (kind, loaded, is_live, can_share, uri, time_pos) = {
             let view = self.playback_view();
             let st = view.state();
             (
@@ -152,7 +153,7 @@ impl WindowShell {
                 st.loaded,
                 st.is_live,
                 view.may_share_current_identity(),
-                view.current_media_uri().is_some(),
+                view.current_media_uri(),
                 st.time_pos,
             )
         };
@@ -167,7 +168,7 @@ impl WindowShell {
             );
             return;
         }
-        if !can_share || !has_uri {
+        if !can_share || uri.is_none() {
             self.show_toast(
                 loc.pick(
                     "此链接仅用于本次播放，无法保存标记",
@@ -189,24 +190,33 @@ impl WindowShell {
                 color: None,
             },
         };
-        let (target, uri, edit, cancel, host_job) = match self.app.begin_host_annotation(Some(edit))
-        {
-            Ok(Some(args)) => args,
-            Ok(None) => return,
-            Err(outcome) => {
-                self.apply_plugin_outcome(outcome, None, cx);
-                return;
-            }
+        let Some(uri) = uri else { return };
+        let Some(target) = self.app.annotation_target() else {
+            self.show_toast(
+                loc.pick(
+                    "无法保存标记：数据目录不可用",
+                    "Cannot save marker: data directory unavailable",
+                ),
+                cx,
+            );
+            return;
         };
-        let job = cx
-            .background_executor()
-            .spawn(async move { host_job.run(&target, &uri, edit.as_ref(), &cancel) });
+        let job = cx.background_executor().spawn(async move {
+            target.transact(
+                Some((std::slice::from_ref(&uri), &edit)),
+                "host",
+                |_, _| Ok(Arc::new(()) as Arc<dyn std::any::Any + Send + Sync>),
+                || Ok(()),
+            )
+        });
         cx.spawn(async move |this, cx| {
-            let (result, _lease) = job.await;
+            let result = job.await;
             let ok = result.is_ok();
             let _ = this.update(cx, |this, cx| {
-                let (refresh, outcome) = this.app.finish_host_annotation(true, result);
-                this.apply_plugin_outcome(outcome, None, cx);
+                let refresh = match result {
+                    Ok(snapshot) => this.app.apply_annotation_snapshot(snapshot),
+                    Err(_) => false,
+                };
                 if ok {
                     let prefix = this.ui_locale().pick("已添加标记", "Marker Added");
                     this.show_osd(format!("{prefix} · {label}"), cx);

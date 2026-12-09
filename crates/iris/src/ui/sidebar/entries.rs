@@ -6,8 +6,8 @@
 //! controls that already live in the sidebar's own action strips.
 
 use gpui::{
-    App, Div, Entity, InteractiveElement, MouseButton, MouseDownEvent, ParentElement,
-    Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea, canvas, div,
+    App, Div, Entity, InteractiveElement, MouseButton, MouseDownEvent, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea, canvas, div,
     prelude::FluentBuilder, px,
 };
 use iris_api::SidebarEntryPlacement;

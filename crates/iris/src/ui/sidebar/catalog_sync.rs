@@ -4,7 +4,6 @@
 //! generation management to [`iris_app::AppModel`].
 
 use std::cell::Cell;
-use std::time::Instant;
 
 use gpui::{Context, ScrollStrategy, point, px};
 use iris_app::ActiveSource;
@@ -46,11 +45,8 @@ impl WindowShell {
         self.catalog_ui.dir_focus_index = None;
         self.catalog_ui.auto_load_more_key = None;
         self.reset_directory_scroll();
-        if let Some((_, out)) = self.app.submit_directory_search(query, Instant::now()) {
-            self.apply_plugin_outcome(out, None, cx);
-        } else {
-            self.notify_ui(cx);
-        }
+        self.app.submit_directory_search(query);
+        self.notify_ui(cx);
     }
 
     pub(in crate::ui) fn clear_directory_search(&mut self, cx: &mut Context<Self>) {
@@ -58,11 +54,8 @@ impl WindowShell {
         self.catalog_ui.dir_focus_index = None;
         self.catalog_ui.auto_load_more_key = None;
         self.reset_directory_scroll();
-        if let Some((_, out)) = self.app.clear_directory_search(Instant::now()) {
-            self.apply_plugin_outcome(out, None, cx);
-        } else {
-            self.notify_ui(cx);
-        }
+        self.app.clear_directory_search();
+        self.notify_ui(cx);
     }
 
     pub(in crate::ui) fn reset_directory_scroll(&self) {

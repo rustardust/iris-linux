@@ -115,9 +115,7 @@ impl VideoSurface {
 
     /// Receiver signalled after each published frame.
     #[cfg(target_os = "linux")]
-    pub(crate) fn take_frame_notifications(
-        &self,
-    ) -> Option<futures::channel::mpsc::Receiver<()>> {
+    pub(crate) fn take_frame_notifications(&self) -> Option<futures::channel::mpsc::Receiver<()>> {
         self.0.take_frame_notifications()
     }
 }

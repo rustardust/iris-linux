@@ -18,7 +18,7 @@ use iris_core::player::format_time;
 use super::super::actions::{OpenFile, OpenFolder};
 use super::super::context_menu::{ContextMenu, ContextTarget};
 use super::super::kit::list_row::{
-    MediaRowSpec, folder_row, interactive_scrollbar, media_row, row_action_icon, with_kb_focus_ring,
+    MediaRowSpec, folder_row, interactive_scrollbar, media_row, row_action_icon,
 };
 use super::super::kit::{
     ButtonSize, ButtonVariant, badge_pill, bordered_button, button, ellipsis_text, hstack, icon,
@@ -26,7 +26,7 @@ use super::super::kit::{
 };
 use super::super::nav::ListCursor;
 use super::super::plugin_runtime::sources::render_source_filters;
-use super::super::state::{AutoLoadMoreKey, ScrollbarTarget};
+use super::super::state::ScrollbarTarget;
 use super::super::views::model_listener;
 use super::super::{IrisWindow, WindowShell};
 use crate::assets::{Icon, custom_icon_path, icon_path};
@@ -489,35 +489,13 @@ fn folder_item_row(
             ActiveSource::Plugin(ps) => ps.folder_id.clone(),
             ActiveSource::Local => None,
         };
-        if let MediaUri::Plugin {
-            plugin_id,
-            source_id,
-            entry_id,
-        } = &item.uri
-            && let Some(entry) = m
-                .plugins()
-                .source_entry_for_plugin(plugin_id, source_id, entry_id)
-        {
-            (
-                entry.playable_folder,
-                entry.actions.clone(),
-                entry
-                    .badge
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-                entry
-                    .description
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-                active_fid,
-            )
-        } else {
-            (false, Vec::new(), None, None, active_fid)
-        }
+        (
+            false,
+            Vec::new(),
+            None::<String>,
+            None::<String>,
+            active_fid,
+        )
     };
     let sub = item
         .subtitle
@@ -613,35 +591,7 @@ fn media_item_row(
             ActiveSource::Plugin(ps) => ps.folder_id.clone(),
             ActiveSource::Local => None,
         };
-        if let MediaUri::Plugin {
-            plugin_id,
-            source_id,
-            entry_id,
-        } = &item.uri
-            && let Some(entry) = m
-                .plugins()
-                .source_entry_for_plugin(plugin_id, source_id, entry_id)
-        {
-            (
-                entry.watched_ratio,
-                entry.actions.clone(),
-                entry
-                    .badge
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-                entry
-                    .description
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-                active_fid,
-            )
-        } else {
-            (None, Vec::new(), None, None, active_fid)
-        }
+        (None, Vec::new(), None::<String>, None::<String>, active_fid)
     };
     let star_btn = favorite_star(
         model,
@@ -703,10 +653,7 @@ fn render_dir_row(
 ) -> AnyElement {
     let kb_focused = ctx.focused_ix == Some(ix);
     match row {
-        DirRow::Up {
-            parent_local,
-            parent_plugin,
-        } => folder_row(
+        DirRow::Up { parent_local } => folder_row(
             ("dir-up", ix),
             true,
             ctx.loc.pick(".. 返回上级", ".. Parent Folder"),
@@ -719,81 +666,9 @@ fn render_dir_row(
             if let Some(p) = &parent_local {
                 this.clear_search_on_navigation();
                 this.open_path(p, cx);
-            } else if let Some((pid, sid, fid)) = &parent_plugin {
-                this.browse_plugin_source(pid, sid, fid.clone(), None, None, cx);
             }
         }))
         .into_any_element(),
-        DirRow::LoadMore {
-            plugin_id,
-            source_id,
-            folder_id,
-            next_page,
-        } => {
-            let t = ctx.t;
-            let loading = ctx.plugin_loading;
-            let has_error = ctx.plugin_has_error;
-            let label = if loading {
-                ctx.loc.pick("正在加载更多…", "Loading more…")
-            } else if has_error {
-                ctx.loc
-                    .pick("加载失败，点击重试", "Load failed — click to retry")
-            } else {
-                ctx.loc.pick("加载更多…", "Load more…")
-            };
-            let text_col = if has_error {
-                t.danger
-            } else if loading || kb_focused {
-                t.text
-            } else {
-                t.text_dim
-            };
-            let hover_text_col = if has_error { t.danger } else { t.text };
-            let row = div()
-                .id(("dir-more", ix))
-                .relative()
-                .h(t.row_h)
-                .w_full()
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(6.))
-                .rounded(t.radius_sm)
-                .text_color(text_col)
-                .when(loading, |d| d.cursor_default())
-                .when(!loading, |d| {
-                    d.cursor_pointer()
-                        .when(!kb_focused, |d| {
-                            d.hover(move |s| s.bg(t.hover).text_color(hover_text_col))
-                        })
-                        .active(|s| s.bg(t.selected))
-                })
-                .child(icon(
-                    Icon::Refresh,
-                    13.,
-                    if loading { t.accent } else { t.text_dim },
-                ))
-                .child(ellipsis_text(label).text_size(t.text_sm))
-                .on_click(model_listener(model, move |this, _, _, cx| {
-                    if matches!(
-                        this.catalog().active_source(),
-                        ActiveSource::Plugin(ps) if ps.loading
-                    ) {
-                        return;
-                    }
-                    this.catalog_ui.auto_load_more_key = None;
-                    this.browse_plugin_source(
-                        &plugin_id,
-                        &source_id,
-                        folder_id.clone(),
-                        Some(next_page.clone()),
-                        None,
-                        cx,
-                    );
-                }));
-            with_kb_focus_ring(row, kb_focused, t).into_any_element()
-        }
         DirRow::Item(item) if item.is_folder() => {
             folder_item_row(model, ix, item, kb_focused, ctx.loc, ctx.t, cx)
         }
@@ -889,7 +764,6 @@ pub(super) fn render_sidebar_files(
             let t = ThemeTokens::of(cx);
             let cur_uri = m.playback_view().current_media_uri();
             let total_rows = m.catalog().rows().len();
-            let range_end = range.end;
             let focused_ix = if m.text_inputs.search_open || m.catalog_ui.sidebar_kb_active {
                 ListCursor::clamp(m.catalog_ui.dir_focus_index, total_rows)
             } else {
@@ -925,39 +799,6 @@ pub(super) fn render_sidebar_files(
                 });
             }
 
-            if m.catalog().filter() == MediaFilter::All
-                && m.catalog().search_query().trim().is_empty()
-                && range_end >= total_rows.saturating_sub(4)
-                && !m.catalog().items().is_empty()
-                && let Some(DirRow::LoadMore {
-                    plugin_id,
-                    source_id,
-                    folder_id,
-                    next_page,
-                }) = m.catalog().rows().last().cloned()
-                && let ActiveSource::Plugin(ps) = m.catalog().active_source()
-                && !ps.loading
-                && ps.error.is_none()
-                && ps.remote_search_query.is_none()
-            {
-                let key = AutoLoadMoreKey {
-                    dir_generation: m.catalog().dir_generation(),
-                    plugin_id: plugin_id.clone(),
-                    source_id: source_id.clone(),
-                    folder_id: folder_id.clone(),
-                    next_page: next_page.clone(),
-                };
-                if m.catalog_ui.auto_load_more_key.as_ref() != Some(&key) {
-                    let weak = win.model.downgrade();
-                    window.on_next_frame(move |_, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.auto_load_more_plugin_source(
-                                plugin_id, source_id, folder_id, next_page, cx,
-                            );
-                        });
-                    });
-                }
-            }
             elements
         }),
     )

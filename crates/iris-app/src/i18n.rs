@@ -577,7 +577,7 @@ mod tests {
         // Every settings UI file must delegate all localized copy to `ui/strings/settings/`.
         let mut settings_files = Vec::new();
         collect_rs_files(&iris_src.join("ui/settings"), &mut settings_files);
-        assert!(settings_files.len() >= 10);
+        assert!(settings_files.len() >= 8);
         for path in &settings_files {
             let raw = std::fs::read_to_string(path).expect("read settings file");
             let code = strip_tests_and_comments(&raw);

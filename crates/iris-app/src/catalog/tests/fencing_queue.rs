@@ -3,12 +3,6 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use iris_api::v2::{
-    Capability, HostCommand, Id, Reply,
-    source::{PlaylistEntry, ResolvedMedia, SourceDescriptor, SourceEntry, SourcePage},
-    stream::{RemoteResource, StreamSource, StreamSpec},
-};
-use iris_api::{CommandSpec, SourceEntryKind, StatusBadge};
 use iris_core::bookmarks::LocationStore;
 use iris_core::catalog::{
     CatalogItem, LocalDirectory, MediaFilter, PlayQueue, QueueItem, QueueOrder, SidebarMode,
@@ -19,13 +13,12 @@ use iris_core::playlist::PlaylistError;
 use iris_core::store::{QueueStoreError, Store};
 
 use super::CatalogRig;
-use super::support::{LoopbackMediaServer, build_routed_wat, wait_until};
+use super::support::LoopbackMediaServer;
 use crate::catalog::{
     CatalogController, DirectStreamTarget, OpenMediaBatchAction, PlaylistExportOutcome, StepAction,
     can_step_queue, export_queue_to_m3u8_file, load_playlist_from_path, parse_direct_stream_input,
     plan_open_paths, resolve_queue_paths,
 };
-use crate::plugins::PluginContext;
 
 #[test]
 fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorite_scan() {
@@ -48,7 +41,6 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
             entries: scan_a.entries.clone(),
             subfolders: Vec::new(),
         },
-        &rig.plugins,
         None,
         None,
     );
@@ -63,7 +55,6 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
             entries: scan_b.entries,
             subfolders: Vec::new(),
         },
-        &rig.plugins,
         None,
         None,
     );
@@ -71,7 +62,6 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
         &stale_switch_ticket,
         stale_scan_a.clone(),
         false,
-        &rig.plugins,
         None,
         None,
     ));
@@ -85,7 +75,6 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
             entries: scan_a.entries,
             subfolders: Vec::new(),
         },
-        &rig.plugins,
         None,
         None,
     );
@@ -96,7 +85,6 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
         &older_ticket,
         ScanResult::default(),
         false,
-        &rig.plugins,
         None,
         None,
     ));
@@ -104,7 +92,6 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
         &newer_ticket,
         stale_scan_a.clone(),
         true,
-        &rig.plugins,
         None,
         None,
     ));
@@ -112,188 +99,15 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
         &newer_ticket,
         stale_scan_a,
         false,
-        &rig.plugins,
         None,
         None,
     ));
     assert_eq!(rig.catalog.items().len(), 2);
 
-    // 2. Late plugin browse page arriving AFTER user returned to `Local` is fenced out.
-    let init_sources = serde_json::to_string(&Reply::Ok {
-        ok: vec![HostCommand::SetSources {
-            sources: vec![SourceDescriptor {
-                id: "slow".into(),
-                name: "Slow Cloud".into(),
-                subtitle: None,
-                badge: None,
-                icon: None,
-                supports_search: false,
-                requires_auth: false,
-                auth_command_id: None,
-                configurable: false,
-                removable: false,
-            }],
-        }],
-    })
-    .unwrap();
-    let late_page = serde_json::to_string(&Reply::Ok {
-        ok: vec![HostCommand::ProvideSourcePage {
-            request_id: Id(999_999_991),
-            page: Box::new(SourcePage {
-                source_id: "slow".into(),
-                folder_id: None,
-                parent_id: None,
-                title: "Stale Cloud Page".into(),
-                entries: vec![SourceEntry {
-                    id: "ghost".into(),
-                    name: "GhostEntry.mp4".into(),
-                    kind: SourceEntryKind::Video,
-                    size: None,
-                    modified_secs: None,
-                    duration: None,
-                    subtitle: None,
-                    variants: Vec::new(),
-                    thumbnail: None,
-                    badge: None,
-                    description: None,
-                    watched_ratio: None,
-                    actions: Vec::new(),
-                    playable_folder: false,
-                }],
-                next_page: None,
-                filters: Vec::new(),
-                authenticated: true,
-                auth_hint: None,
-                breadcrumbs: Vec::new(),
-            }),
-        }],
-    })
-    .unwrap()
-    .replace("999999991", "{{SAVED_REQ}}");
-    let save_browse_req = format!(
-        "{{{{SAVE_REQ}}}}{}",
-        serde_json::to_string(&Reply::Ok {
-            ok: vec![HostCommand::SetStatus {
-                badge: Some(Box::new(StatusBadge {
-                    id: "late".into(),
-                    text: "browse_seen".into(),
-                    tooltip: None,
-                    accent: false,
-                    action_id: None,
-                    color: None,
-                })),
-            }],
-        })
-        .unwrap()
-    );
-    let ack_barrier = serde_json::to_string(&Reply::Ok {
-        ok: vec![HostCommand::SetStatus {
-            badge: Some(Box::new(StatusBadge {
-                id: "late".into(),
-                text: "late_flushed".into(),
-                tooltip: None,
-                accent: false,
-                action_id: None,
-                color: None,
-            })),
-        }],
-    })
-    .unwrap();
-    let wat = build_routed_wat(
-        &[
-            (b"w_opened", &init_sources),
-            (b"ce_brows", &save_browse_req),
-            (b"emit_old", &late_page),
-            (b"ack_fifo", &ack_barrier),
-        ],
-        r#"{"ok":[]}"#,
-    );
-    rig.install_plugin(
-        "demo.slow",
-        &[Capability::MediaSource, Capability::UiStatus],
-        &[
-            CommandSpec {
-                id: "emit_old".into(),
-                title: "Emit Stale".into(),
-                subtitle: None,
-                shortcut_hint: None,
-                context_menu: false,
-            },
-            CommandSpec {
-                id: "ack_fifo".into(),
-                title: "Ack Barrier".into(),
-                subtitle: None,
-                shortcut_hint: None,
-                context_menu: false,
-            },
-        ],
-        &wat,
-    );
-    rig.wait_for_source("demo.slow", "slow");
-
-    let (started, _) = rig.catalog.browse_plugin_source(
-        &mut rig.plugins,
-        "demo.slow",
-        "slow",
-        None,
-        None,
-        None,
-        Instant::now(),
-    );
-    assert!(started);
-    wait_until("guest received browse request_id", || {
-        let _ = rig.poll(Instant::now());
-        rig.plugins
-            .status_badges()
-            .iter()
-            .any(|(_, b)| b.text == "browse_seen")
-    });
-    let _ = rig
-        .catalog
-        .browse_local_source(&mut rig.plugins, None, None);
-    assert!(rig.catalog.active_source().is_local());
-
-    for cmd_id in ["emit_old", "ack_fifo"] {
-        let plugins = &mut rig.plugins;
-        let player = &mut rig.player;
-        let settings = &rig.settings;
-        let _ = rig.catalog.with_plugin_parts(|store, active_source| {
-            plugins.invoke_command(
-                PluginContext {
-                    player,
-                    store,
-                    settings,
-                    active_source,
-                },
-                "demo.slow",
-                cmd_id,
-                Instant::now(),
-            )
-        });
-    }
-    wait_until("late page reply flushed through FIFO actor", || {
-        let _ = rig.poll(Instant::now());
-        rig.plugins
-            .status_badges()
-            .iter()
-            .any(|(_, b)| b.text == "late_flushed")
-    });
-    assert!(rig.catalog.active_source().is_local());
-    assert!(
-        !rig.catalog
-            .items()
-            .iter()
-            .any(|i| i.name == "GhostEntry.mp4"),
-        "late plugin browse page must never overwrite active local catalog"
-    );
-
     // 3. Favorite background scan fencing when favorites mutate mid-scan.
     let uri_a1 = MediaUri::Local(file_a1.clone());
     let uri_b1 = MediaUri::Local(file_b1.clone());
-    assert!(
-        rig.catalog
-            .toggle_favorite(&uri_a1, &rig.plugins, None, None)
-    );
+    assert!(rig.catalog.toggle_favorite(&uri_a1, None, None));
     rig.catalog.set_filter(MediaFilter::FavoritesOnly, None);
     let fav_job_1 = rig
         .catalog
@@ -305,10 +119,7 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
         "duplicate scan blocked while in flight"
     );
 
-    assert!(
-        rig.catalog
-            .toggle_favorite(&uri_b1, &rig.plugins, None, None)
-    );
+    assert!(rig.catalog.toggle_favorite(&uri_b1, None, None));
     assert!(!rig.catalog.is_favorite_scan_in_flight());
     let fav_job_2 = rig
         .catalog
@@ -448,7 +259,6 @@ fn cross_source_play_queue_ipc_batch_planning_and_step_priority() {
     // Deletion-gap anchor stepping: removing middle `plugin_uri` steps `plugin_uri + 1 -> http_uri`!
     assert!(rig.catalog.remove_queue_uri(&plugin_uri));
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&plugin_uri),
@@ -463,7 +273,6 @@ fn cross_source_play_queue_ipc_batch_planning_and_step_priority() {
         other => panic!("expected OpenMediaUri(http_uri), got {other:?}"),
     }
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&http_uri),
@@ -486,12 +295,10 @@ fn cross_source_play_queue_ipc_batch_planning_and_step_priority() {
                 path: media_dir.join("Extras"),
             }],
         },
-        &rig.plugins,
         Some(&u1),
         Some(local_a.as_path()),
     );
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&u1),
@@ -503,7 +310,6 @@ fn cross_source_play_queue_ipc_batch_planning_and_step_priority() {
         other => panic!("expected OpenCatalogItem(u2), got {other:?}"),
     }
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&u2),
@@ -540,14 +346,12 @@ fn cross_source_play_queue_ipc_batch_planning_and_step_priority() {
             entries: photo_scan.entries,
             subfolders: Vec::new(),
         },
-        &rig.plugins,
         Some(&p1_uri),
         Some(photo_1.as_path()),
     );
     assert!(!rig.catalog.queue().is_empty());
-    assert!(rig.catalog.can_step_media(&rig.plugins, Some(&p1_uri), 1));
+    assert!(rig.catalog.can_step_media(Some(&p1_uri), 1));
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&p1_uri),
@@ -558,215 +362,6 @@ fn cross_source_play_queue_ipc_batch_planning_and_step_priority() {
         StepAction::OpenCatalogItem(CatalogItem { uri, .. }) => assert_eq!(uri, p2_uri),
         other => panic!("expected local photo step to p2, got {other:?}"),
     }
-    // Restore original media_dir listing before continuing plugin playlist test.
-    let scan_restore = library::scan_local_or_share(&media_dir);
-    rig.catalog.set_local_directory(
-        LocalDirectory {
-            folder: Some(media_dir.clone()),
-            entries: scan_restore.entries,
-            subfolders: Vec::new(),
-        },
-        &rig.plugins,
-        Some(&u1),
-        Some(local_a.as_path()),
-    );
-
-    // Plugin playlist takes precedence over local catalog when queue is empty!
-    rig.catalog.clear_queue();
-    let init_feed = serde_json::to_string(&Reply::Ok {
-        ok: vec![HostCommand::SetSources {
-            sources: vec![SourceDescriptor {
-                id: "feed".into(),
-                name: "Feed".into(),
-                subtitle: None,
-                badge: None,
-                icon: None,
-                supports_search: false,
-                requires_auth: false,
-                auth_command_id: None,
-                configurable: false,
-                removable: false,
-            }],
-        }],
-    })
-    .unwrap();
-    let req_origin = serde_json::to_string(&Reply::Ok {
-        ok: vec![HostCommand::RequestOrigin {
-            request_id: Id(1),
-            origin: server.url.clone(),
-        }],
-    })
-    .unwrap();
-    let make_resolve = |entry_id: &str| {
-        serde_json::to_string(&Reply::Ok {
-            ok: vec![HostCommand::ResolveStream {
-                request_id: Id(999_999_991),
-                media: Box::new(ResolvedMedia {
-                    stream: StreamSpec {
-                        source_id: Some("feed".into()),
-                        entry_id: Some(entry_id.into()),
-                        title: Some(format!("Playlist {entry_id}")),
-                        kind: Some(SourceEntryKind::Video),
-                        is_live: false,
-                        source: StreamSource::DirectHttp {
-                            primary: RemoteResource {
-                                url: format!("{}/{entry_id}.mp4", server.url),
-                                headers: Vec::new(),
-                                origin_grant: Some(Id(999_999_992)),
-                            },
-                            fallback_urls: Vec::new(),
-                            identity: None,
-                        },
-                        variants: Vec::new(),
-                        active_variant: None,
-                        audio_tracks: Vec::new(),
-                        subtitles: Vec::new(),
-                    },
-                    playlist: vec![
-                        PlaylistEntry {
-                            source_id: "feed".into(),
-                            entry_id: "ep1".into(),
-                            title: "EP1".into(),
-                            kind: None,
-                            duration: None,
-                            subtitle: None,
-                        },
-                        PlaylistEntry {
-                            source_id: "feed".into(),
-                            entry_id: "ep2".into(),
-                            title: "EP2".into(),
-                            kind: None,
-                            duration: None,
-                            subtitle: None,
-                        },
-                    ],
-                    start_position_secs: None,
-                    chapters: Vec::new(),
-                    heat: Vec::new(),
-                    skip: Vec::new(),
-                }),
-            }],
-        })
-        .unwrap()
-        .replace("999999991", "{{REQ}}")
-        .replace("999999992", "{{GRANT}}")
-    };
-    let resolve_ep1 = make_resolve("ep1");
-    let resolve_ep2 = make_resolve("ep2");
-    let resolve_wat = build_routed_wat(
-        &[
-            (b"w_opened", &init_feed),
-            (b"auth_org", &req_origin),
-            (b"id\":\"ep1", &resolve_ep1),
-            (b"id\":\"ep2", &resolve_ep2),
-        ],
-        r#"{"ok":[]}"#,
-    );
-    rig.install_plugin(
-        "demo.playlist",
-        &[
-            Capability::MediaSource,
-            Capability::NetHttp,
-            Capability::UiModal,
-        ],
-        &[CommandSpec {
-            id: "auth_org".into(),
-            title: "Auth".into(),
-            subtitle: None,
-            shortcut_hint: None,
-            context_menu: false,
-        }],
-        &resolve_wat,
-    );
-    rig.wait_for_source("demo.playlist", "feed");
-
-    let plugins = &mut rig.plugins;
-    let player = &mut rig.player;
-    let settings = &rig.settings;
-    let _ = rig.catalog.with_plugin_parts(|store, active_source| {
-        plugins.invoke_command(
-            PluginContext {
-                player,
-                store,
-                settings,
-                active_source,
-            },
-            "demo.playlist",
-            "auth_org",
-            Instant::now(),
-        )
-    });
-    wait_until("origin sheet", || {
-        let _ = rig.poll(Instant::now());
-        rig.plugins.origin_summary().is_some()
-    });
-    let origin_id = rig.plugins.origin_summary().unwrap().id;
-    assert!(rig.plugins.toggle_insecure_auth(origin_id));
-    let _ = rig.plugins.approve_host_consent();
-    wait_until("origin granted acked", || {
-        let _ = rig.poll(Instant::now());
-        !rig.plugins.has_host_consent()
-            && rig
-                .plugins
-                .active_modal()
-                .is_some_and(|(p, m)| p == "demo.playlist" && m.id == "origin_ack")
-    });
-    let plugins = &mut rig.plugins;
-    let player = &mut rig.player;
-    let settings = &rig.settings;
-    let _ = rig.catalog.with_plugin_parts(|store, active_source| {
-        plugins.cancel_active_modal(
-            PluginContext {
-                player,
-                store,
-                settings,
-                active_source,
-            },
-            Instant::now(),
-        )
-    });
-
-    let plugins = &mut rig.plugins;
-    let player = &mut rig.player;
-    let settings = &rig.settings;
-    let _ = rig.catalog.with_plugin_parts(|store, active_source| {
-        plugins.resolve_entry(
-            PluginContext {
-                player,
-                store,
-                settings,
-                active_source,
-            },
-            "demo.playlist",
-            "feed",
-            "ep2",
-            Some("EP2".into()),
-            None,
-            Instant::now(),
-        )
-    });
-    wait_until("playlist committed on resolve", || {
-        let _ = rig.poll(Instant::now());
-        rig.plugins.playlist().len() == 2
-    });
-    let ep2_uri = MediaUri::Plugin {
-        plugin_id: "demo.playlist".into(),
-        source_id: "feed".into(),
-        entry_id: "ep2".into(),
-    };
-    assert!(rig.catalog.can_step_media(&rig.plugins, Some(&ep2_uri), -1));
-    assert!(matches!(
-        rig.catalog.step(
-            &mut rig.plugins,
-            &mut rig.player,
-            &rig.settings,
-            Some(&ep2_uri),
-            -1,
-            false,
-            Instant::now(),
-        ),
-        StepAction::PluginPlaylist(_)
-    ));
 }
 
 #[test]
@@ -787,7 +382,6 @@ fn catalog_queue_step_honors_repeat_all_shuffle_reorder_and_insert_next() {
     // RepeatAll wraps automatically on EOF (`wrap == false`).
     assert_eq!(rig.catalog.cycle_queue_order(), QueueOrder::RepeatAll);
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&uri(3)),
@@ -802,7 +396,6 @@ fn catalog_queue_step_honors_repeat_all_shuffle_reorder_and_insert_next() {
     // Play Next inserts Clip 9 right after Clip 1.
     rig.catalog.insert_queue_next(Some(&uri(1)), item(9));
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&uri(1)),
@@ -824,7 +417,6 @@ fn catalog_queue_step_honors_repeat_all_shuffle_reorder_and_insert_next() {
         .map(|q| q.uri.clone())
         .collect();
     let first = match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         None,
@@ -838,7 +430,6 @@ fn catalog_queue_step_honors_repeat_all_shuffle_reorder_and_insert_next() {
     let mut visited = vec![first.clone()];
     let mut cur = first;
     while let StepAction::OpenMediaUri { uri: nxt, .. } = rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&cur),
@@ -852,7 +443,6 @@ fn catalog_queue_step_honors_repeat_all_shuffle_reorder_and_insert_next() {
     assert_eq!(visited.len(), rig.catalog.queue().len());
     // Stepping backwards returns to the second-to-last visited item.
     match rig.catalog.step(
-        &mut rig.plugins,
         &mut rig.player,
         &rig.settings,
         Some(&cur),

@@ -15,24 +15,14 @@ use iris_core::player::RemoteMediaRequest;
 use iris_core::settings::Settings;
 
 use super::CatalogController;
-use crate::plugins::{
-    ActiveSource, PluginBatchOutcome, PluginContext, PluginController, SessionPort,
-    remote_search_query,
-};
+use crate::playback::SessionPort;
 
 /// Resolved target action when opening a [`PinnedBookmark`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BookmarkAction {
     OpenLocal(PathBuf),
-    BrowsePlugin {
-        plugin_id: String,
-        source_id: String,
-        folder_id: Option<String>,
-    },
-    OpenDirectStream {
-        url: String,
-        title: Option<String>,
-    },
+    Unavailable,
+    OpenDirectStream { url: String, title: Option<String> },
 }
 
 /// Validated target for `open_direct_stream_url`.
@@ -68,7 +58,6 @@ pub enum StepAction {
         title: Option<String>,
     },
     OpenCatalogItem(CatalogItem),
-    PluginPlaylist(PluginBatchOutcome),
     EndOfQueue,
     EndOfList,
     Noop,
@@ -165,231 +154,61 @@ pub fn can_step_queue(
 }
 
 impl CatalogController {
-    /// Closes any active plugin browse view, bumps `dir_generation`, switches to `ActiveSource::Local`
-    /// (`SidebarMode::Files`), and rebuilds local rows.
+    /// Stops any remote browsing and rebuilds local rows.
     pub fn browse_local_source(
         &mut self,
-        plugins: &mut PluginController,
         current_uri: Option<&MediaUri>,
         current_local: Option<&Path>,
-    ) -> PluginBatchOutcome {
+    ) {
         self.bump_dir_generation();
-        let out = plugins.close_browse(&mut self.active_source);
-        self.plugin_sort_override = None;
-        self.active_source = ActiveSource::Local;
         self.built_rows_key = None;
         self.sidebar_mode = SidebarMode::Files;
-        self.rebuild_rows(plugins, current_uri, current_local);
-        out
+        self.rebuild_rows(current_uri, current_local);
     }
 
-    /// Closes any active plugin browse view and resets `active_source` to `Local`, bumping `dir_generation`
-    /// so late browse pages or local refreshes cannot clobber the transition.
-    pub fn close_plugin_browse(&mut self, plugins: &mut PluginController) -> PluginBatchOutcome {
-        self.bump_dir_generation();
-        let out = plugins.close_browse(&mut self.active_source);
-        self.plugin_sort_override = None;
-        self.active_source = ActiveSource::Local;
-        self.built_rows_key = None;
-        out
-    }
-
-    /// Initiates or paginates a `MediaSource` plugin browse request with monotonic generation fencing.
-    #[allow(clippy::too_many_arguments)]
-    pub fn browse_plugin_source(
-        &mut self,
-        plugins: &mut PluginController,
-        plugin_id: &str,
-        source_id: &str,
-        folder_id: Option<String>,
-        page: Option<String>,
-        query: Option<String>,
-        now: Instant,
-    ) -> (bool, PluginBatchOutcome) {
-        let is_new_view = page.is_none();
-        if is_new_view {
-            self.bump_dir_generation();
-        }
-        let (started, out) = plugins.browse_source(
-            &mut self.active_source,
-            plugin_id,
-            source_id,
-            folder_id,
-            page,
-            query,
-            now,
-        );
-        if started && is_new_view {
-            self.plugin_sort_override = None;
-            self.built_rows_key = None;
-            self.sidebar_mode = SidebarMode::Files;
-        }
-        (started, out)
-    }
-
-    /// Refreshes the currently browsed plugin source if it matches `(plugin_id, source_id)`.
-    pub fn refresh_plugin_source(
-        &mut self,
-        plugins: &mut PluginController,
-        plugin_id: &str,
-        source_id: &str,
-        search_open: bool,
-        now: Instant,
-    ) -> Option<(bool, PluginBatchOutcome)> {
-        let ActiveSource::Plugin(view) = &self.active_source else {
-            return None;
-        };
-        if view.plugin_id != plugin_id || view.source_id != source_id {
-            return None;
-        }
-        let folder = view.folder_id.clone();
-        let query = remote_search_query(view.supports_search && search_open, &self.search_query);
-        Some(self.browse_plugin_source(plugins, plugin_id, source_id, folder, None, query, now))
-    }
-
-    /// Submits the current `search_query`: triggers remote plugin `browse` when the active plugin
-    /// source supports server-side search, otherwise filters local/cached rows in place (`None`).
-    pub fn submit_directory_search(
-        &mut self,
-        plugins: &mut PluginController,
-        current_uri: Option<&MediaUri>,
-        now: Instant,
-    ) -> Option<(bool, PluginBatchOutcome)> {
-        if let ActiveSource::Plugin(ps) = &self.active_source
-            && ps.supports_search
+    /// Submits the current `search_query` by filtering the local/cached rows in place.
+    pub fn submit_directory_search(&mut self, current_uri: Option<&MediaUri>) {
+        if self
+            .built_rows_key
+            .as_ref()
+            .is_some_and(|k| k.filter == self.filter && k.search_query == self.search_query)
         {
-            let (pid, sid, fid) = (
-                ps.plugin_id.clone(),
-                ps.source_id.clone(),
-                ps.folder_id.clone(),
-            );
-            let q = remote_search_query(true, &self.search_query);
-            Some(self.browse_plugin_source(plugins, &pid, &sid, fid, None, q, now))
+            self.sync_current_selection(current_uri);
         } else {
-            if self
-                .built_rows_key
-                .as_ref()
-                .is_some_and(|k| k.filter == self.filter && k.search_query == self.search_query)
-            {
-                self.sync_current_selection(current_uri);
-            } else {
-                self.filter_rows(current_uri);
-            }
-            None
+            self.filter_rows(current_uri);
         }
     }
 
-    /// Clears `search_query` and, when the active remote plugin source was showing
-    /// server-side search results (`remote_search_query.is_some()`), re-browses the
-    /// same location with `query: None` to restore the normal feed.
-    pub fn clear_directory_search(
-        &mut self,
-        plugins: &mut PluginController,
-        current_uri: Option<&MediaUri>,
-        now: Instant,
-    ) -> Option<(bool, PluginBatchOutcome)> {
+    /// Clears `search_query` and re-filters local rows.
+    pub fn clear_directory_search(&mut self, current_uri: Option<&MediaUri>) {
         self.clear_search_query(current_uri);
-        if let ActiveSource::Plugin(ps) = &self.active_source
-            && ps.remote_search_query.is_some()
-        {
-            let (pid, sid, fid) = (
-                ps.plugin_id.clone(),
-                ps.source_id.clone(),
-                ps.folder_id.clone(),
-            );
-            Some(self.browse_plugin_source(plugins, &pid, &sid, fid, None, None, now))
-        } else {
-            None
-        }
     }
 
-    /// Updates a plugin source filter value and immediately triggers a fresh `browse` if a plugin source is active.
-    pub fn select_plugin_source_filter(
-        &mut self,
-        plugins: &mut PluginController,
-        filter_id: &str,
-        value: Option<String>,
-        search_open: bool,
-        now: Instant,
-    ) -> Option<(bool, PluginBatchOutcome)> {
-        let ActiveSource::Plugin(view) = &self.active_source else {
-            return None;
-        };
-        let (pid, sid, folder, supports_search) = (
-            view.plugin_id.clone(),
-            view.source_id.clone(),
-            view.folder_id.clone(),
-            view.supports_search,
-        );
-        plugins.set_source_filter_value(filter_id, value);
-        let query = remote_search_query(supports_search && search_open, &self.search_query);
-        Some(self.browse_plugin_source(plugins, &pid, &sid, folder, None, query, now))
-    }
-
-    /// Returns the bookmark `id` if the currently browsed local folder or plugin folder is pinned.
+    /// Returns the bookmark `id` if the currently browsed local folder is pinned.
     pub fn current_location_bookmark_id(&self) -> Option<&str> {
-        match &self.active_source {
-            ActiveSource::Local => {
-                let folder = self.local_dir.folder()?;
-                self.locations
-                    .bookmarks
-                    .iter()
-                    .find(|b| {
-                        b.folder_id.is_none()
-                            && matches!(&b.uri, MediaUri::Local(p) if p.as_path() == folder)
-                    })
-                    .map(|b| b.id.as_str())
-            }
-            ActiveSource::Plugin(ps) => self
-                .locations
-                .bookmarks
-                .iter()
-                .find(|b| match &b.uri {
-                    MediaUri::Plugin {
-                        plugin_id,
-                        source_id,
-                        entry_id,
-                    } => {
-                        let bm_folder = b
-                            .folder_id
-                            .as_deref()
-                            .or_else(|| (!entry_id.is_empty()).then_some(entry_id.as_str()));
-                        plugin_id == &ps.plugin_id
-                            && source_id == &ps.source_id
-                            && bm_folder == ps.folder_id.as_deref()
-                    }
-                    _ => false,
-                })
-                .map(|b| b.id.as_str()),
-        }
+        let folder = self.local_dir.folder()?;
+        self.locations
+            .bookmarks
+            .iter()
+            .find(|b| {
+                b.folder_id.is_none()
+                    && matches!(&b.uri, MediaUri::Local(p) if p.as_path() == folder)
+            })
+            .map(|b| b.id.as_str())
     }
 
-    /// Pins the currently browsed local folder or plugin source folder to `locations.json`.
+    /// Pins the currently browsed local folder to `locations.json`.
     pub fn pin_current_location(&mut self) -> Result<PinnedBookmark, &'static str> {
-        let (name, uri, folder_id) = match &self.active_source {
-            ActiveSource::Local => {
-                let Some(folder) = self.local_dir.folder().map(Path::to_path_buf) else {
-                    return Err(self
-                        .locale
-                        .pick("当前未打开本地文件夹", "No local folder is currently open"));
-                };
-                let name = folder
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| folder.display().to_string());
-                (name, MediaUri::Local(folder), None)
-            }
-            ActiveSource::Plugin(ps) => (
-                ps.title.clone(),
-                MediaUri::Plugin {
-                    plugin_id: ps.plugin_id.clone(),
-                    source_id: ps.source_id.clone(),
-                    entry_id: ps.folder_id.clone().unwrap_or_default(),
-                },
-                ps.folder_id.clone(),
-            ),
+        let Some(folder) = self.local_dir.folder().map(Path::to_path_buf) else {
+            return Err(self
+                .locale
+                .pick("当前未打开本地文件夹", "No local folder is currently open"));
         };
-        Ok(self.pin_bookmark(name, uri, folder_id))
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder.display().to_string());
+        Ok(self.pin_bookmark(name, MediaUri::Local(folder), None))
     }
 
     /// Adds or updates a pinned bookmark with a deterministic `bm-{n}` identifier and saves `locations.json`.
@@ -421,33 +240,16 @@ impl CatalogController {
         self.locations.reload();
     }
 
-    /// Updates `active_source` / `sidebar_mode` for opening `bm` and returns the concrete action to execute.
+    /// Prepares `sidebar_mode` for opening `bm` and returns the concrete action to execute.
     pub fn prepare_open_bookmark(&mut self, bm: &PinnedBookmark) -> BookmarkAction {
         match &bm.uri {
             MediaUri::Local(path) => {
                 self.bump_dir_generation();
-                self.plugin_sort_override = None;
-                self.active_source = ActiveSource::Local;
                 self.built_rows_key = None;
                 self.sidebar_mode = SidebarMode::Files;
                 BookmarkAction::OpenLocal(path.clone())
             }
-            MediaUri::Plugin {
-                plugin_id,
-                source_id,
-                entry_id,
-            } => {
-                self.sidebar_mode = SidebarMode::Files;
-                let folder_id = bm
-                    .folder_id
-                    .clone()
-                    .or_else(|| (!entry_id.is_empty()).then(|| entry_id.clone()));
-                BookmarkAction::BrowsePlugin {
-                    plugin_id: plugin_id.clone(),
-                    source_id: source_id.clone(),
-                    folder_id,
-                }
-            }
+            MediaUri::Plugin { .. } => BookmarkAction::Unavailable,
             MediaUri::HttpUrl(url) => BookmarkAction::OpenDirectStream {
                 url: url.clone(),
                 title: Some(bm.name.clone()),
@@ -516,30 +318,23 @@ impl CatalogController {
         !self.queue.is_empty() && current.is_none_or(|u| self.queue.owns_or_anchored(u))
     }
 
-    pub fn can_step_media(
-        &self,
-        plugins: &PluginController,
-        current: Option<&MediaUri>,
-        delta: isize,
-    ) -> bool {
+    pub fn can_step_media(&self, current: Option<&MediaUri>, delta: isize) -> bool {
         if self.is_queue_active(current) {
             return can_step_queue(&self.queue, current, delta);
         }
-        self.playable_count > 1 || plugins.can_step_playlist(current, delta)
+        self.playable_count > 1
     }
 
     /// Unified `Prev` / `Next` navigation: steps `PlayQueue` first when active,
-    /// then active plugin playlist, and finally playable `CatalogItem`s in the active view.
-    #[allow(clippy::too_many_arguments)]
+    /// then playable `CatalogItem`s in the active view.
     pub fn step<P: SessionPort>(
         &mut self,
-        plugins: &mut PluginController,
-        player: &mut P,
-        settings: &Settings,
+        _player: &mut P,
+        _settings: &Settings,
         current: Option<&MediaUri>,
         delta: isize,
         wrap: bool,
-        now: Instant,
+        _now: Instant,
     ) -> StepAction {
         if self.is_queue_active(current) {
             let next_q = if let Some(u) = current {
@@ -554,19 +349,6 @@ impl CatalogController {
                 },
                 None => StepAction::EndOfQueue,
             };
-        }
-
-        let playlist_step = self.with_plugin_parts(|store, active_source| {
-            let ctx = PluginContext {
-                player,
-                store,
-                settings,
-                active_source,
-            };
-            plugins.step_playlist(ctx, current, delta, wrap, now)
-        });
-        if let Some(out) = playlist_step {
-            return StepAction::PluginPlaylist(out);
         }
 
         let len = self.playable_indices.len();

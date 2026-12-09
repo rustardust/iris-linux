@@ -727,31 +727,11 @@ impl WindowShell {
             return;
         };
         match row {
-            DirRow::Up {
-                parent_local,
-                parent_plugin,
-            } => {
+            DirRow::Up { parent_local } => {
                 self.catalog_ui.dir_focus_index = None;
                 if let Some(p) = parent_local {
                     self.open_path(&p, cx);
-                } else if let Some((pid, sid, fid)) = parent_plugin {
-                    self.browse_plugin_source(&pid, &sid, fid, None, None, cx);
                 }
-            }
-            DirRow::LoadMore {
-                plugin_id,
-                source_id,
-                folder_id,
-                next_page,
-            } => {
-                self.browse_plugin_source(
-                    &plugin_id,
-                    &source_id,
-                    folder_id,
-                    Some(next_page),
-                    None,
-                    cx,
-                );
             }
             DirRow::Item(item) => {
                 if item.is_folder() {

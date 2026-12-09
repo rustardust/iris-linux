@@ -1,13 +1,12 @@
 //! Unified headless [`AppModel`] facade (`crates/iris-app/src/model/`).
 //!
-//! Coordinates [`PlaybackOrchestrator`], [`CatalogController`], [`PluginController`],
-//! and [`WorkbenchController`] behind non-public fields so external presentation crates
+//! Coordinates [`PlaybackOrchestrator`], [`CatalogController`], and [`WorkbenchController`] behind non-public fields so external presentation crates
 //! (`crates/iris`) can only read domain snapshots or invoke semantic domain commands.
 
 mod catalog_ops;
+mod compat;
 mod debug;
 mod playback_ops;
-mod plugin_ops;
 mod presets_ops;
 mod workbench_ops;
 
@@ -19,13 +18,12 @@ use iris_core::keymap::Keymap;
 use iris_core::locale::{AppLocale, UiLocale};
 use iris_core::player::{Command, Session, SessionUpdate};
 use iris_core::settings::Settings;
-use iris_plugin_host::PluginHost;
 
 use crate::catalog::CatalogController;
 use crate::playback::{
     PlaybackOrchestrator, PlaybackView, SessionPort, VideoAttachSlot, WindowShutdownCoordinator,
 };
-use crate::plugins::{PluginContext, PluginController};
+use crate::plugin_state::PluginController;
 use crate::workbench::{StartupWorkbench, WindowStateSnapshot, WorkbenchController};
 
 pub use catalog_ops::MediaOpenCommit;
@@ -50,26 +48,14 @@ pub struct AppModel<S = Session> {
 }
 
 impl AppModel<Session> {
-    /// Opens a live window model from `session`, `plugin_host`, and restored `startup` state.
+    /// Opens a live window model from `session` and restored `startup` state.
     pub fn open_window(
         session: Session,
-        plugin_host: PluginHost,
         startup: StartupWorkbench,
         now: Instant,
-    ) -> anyhow::Result<(
-        Self,
-        UnboundedReceiver<SessionUpdate>,
-        UnboundedReceiver<()>,
-    )> {
+    ) -> anyhow::Result<(Self, UnboundedReceiver<SessionUpdate>)> {
         let (playback, session_rx) = PlaybackOrchestrator::open_window(session, now)?;
         let StartupWorkbench { workbench } = startup;
-        let (plugins, plugin_wake_rx) = PluginController::open_window(
-            plugin_host,
-            &workbench.settings.disabled_plugins,
-            &workbench.settings.theme_id,
-            Vec::new(),
-            now,
-        );
         let startup_sidebar_mode = workbench
             .startup_preset_transition
             .as_ref()
@@ -81,10 +67,9 @@ impl AppModel<Session> {
             workbench.settings.sort_order,
             now,
         );
-        let mut model = Self::from_parts(playback, catalog, plugins, workbench);
-        model.plugins.enable_github_updater();
+        let mut model = Self::from_parts(playback, catalog, workbench);
         model.apply_startup_session_settings();
-        Ok((model, session_rx, plugin_wake_rx))
+        Ok((model, session_rx))
     }
 
     /// Consumes the one-shot [`VideoAttachSlot`] so `crates/iris/src/ui/` can attach
@@ -100,13 +85,12 @@ impl<S> AppModel<S> {
     pub fn from_parts(
         playback: PlaybackOrchestrator<S>,
         catalog: CatalogController,
-        plugins: PluginController,
         workbench: WorkbenchController,
     ) -> Self {
         Self {
             playback,
             catalog,
-            plugins,
+            plugins: PluginController::new(),
             workbench,
             system_locale_tag: None,
             active_locale: UiLocale::default(),
@@ -168,12 +152,16 @@ impl<S> AppModel<S> {
         self.playback.view()
     }
 
+    pub fn plugins(&self) -> &PluginController {
+        &self.plugins
+    }
+
     pub fn catalog(&self) -> &CatalogController {
         &self.catalog
     }
 
-    pub fn plugins(&self) -> &PluginController {
-        &self.plugins
+    pub fn catalog_mut(&mut self) -> &mut CatalogController {
+        &mut self.catalog
     }
 
     pub fn workbench(&self) -> &WorkbenchController {
@@ -219,11 +207,6 @@ impl<S: SessionPort> AppModel<S> {
         }
     }
 
-    /// Phase 1a of two-phase native window shutdown: stops `WindowSession` and `PluginHost`.
-    pub fn shutdown_plugins(&self) {
-        self.plugins.shutdown();
-    }
-
     /// Phase 1b of two-phase native window shutdown: flushes `Store` playback progress
     /// synchronously and commits `volume`, `speed`, and window geometry/mode to `settings.conf`.
     pub fn persist_shutdown_state(
@@ -235,7 +218,7 @@ impl<S: SessionPort> AppModel<S> {
         self.catalog.flush_on_shutdown(
             progress,
             self.workbench.settings.resume_playback,
-            self.plugins.scoped_released(),
+            false,
             now,
         );
         let (volume, speed) = {
@@ -246,14 +229,12 @@ impl<S: SessionPort> AppModel<S> {
             .persist_shutdown_baseline(volume, speed, window_state_to_save);
     }
 
-    /// Convenience wrapper running both Phase-1 pre-surface-drop steps (`shutdown_plugins` +
-    /// `persist_shutdown_state`) before `VideoSurface` is dropped.
+    /// Phase-1 pre-surface-drop step (`persist_shutdown_state`) before `VideoSurface` is dropped.
     pub fn shutdown_before_surface_drop(
         &mut self,
         window_state_to_save: Option<WindowStateSnapshot>,
         now: Instant,
     ) {
-        self.shutdown_plugins();
         self.persist_shutdown_state(window_state_to_save, now);
     }
 
@@ -277,138 +258,22 @@ impl<S: SessionPort> AppModel<S> {
         let Self {
             playback,
             catalog,
-            plugins,
             workbench,
             ..
         } = self;
         coordinator.run_once(
             disable_sleep_preventer,
             release_media_keys,
-            || {
-                plugins.shutdown();
-            },
+            || {},
             || {
                 let progress = playback.session().progress();
-                catalog.flush_on_shutdown(
-                    progress,
-                    workbench.settings.resume_playback,
-                    plugins.scoped_released(),
-                    now,
-                );
+                catalog.flush_on_shutdown(progress, workbench.settings.resume_playback, false, now);
                 let st = playback.session().state();
                 workbench.persist_shutdown_baseline(st.volume, st.speed, window_state_to_save);
             },
             drop_video_surface_first,
             || playback.shutdown(),
         )
-    }
-
-    pub(super) fn sync_plugin_workspace_fields(&mut self) {
-        let locale = match self.active_locale {
-            UiLocale::ZhHans => "zh-hans",
-            UiLocale::En => "en",
-        };
-        let active_theme_id = self.workbench.settings.theme_id.as_str();
-        let theme_mode = self
-            .plugins
-            .active_theme_summary()
-            .and_then(|t| t.mode)
-            .map(|mode| match mode {
-                iris_api::ThemeMode::Light => "light",
-                iris_api::ThemeMode::Dark => "dark",
-            })
-            .unwrap_or_else(|| {
-                if matches!(active_theme_id, "daylight" | "paper") {
-                    "light"
-                } else {
-                    "dark"
-                }
-            });
-        let always_on_top = self.workbench.settings.always_on_top;
-        let sidebar_open = self.workbench.settings.directory_open;
-        let sidebar_mode = self.catalog.sidebar_mode();
-        let meta = self.plugins.workspace_meta_mut();
-        update_string_in_place(&mut meta.locale, locale);
-        update_string_in_place(&mut meta.theme_mode, theme_mode);
-        update_string_in_place(&mut meta.active_theme_id, active_theme_id);
-        meta.always_on_top = always_on_top;
-        meta.sidebar_open = sidebar_open;
-        meta.sidebar_mode = sidebar_mode;
-    }
-
-    pub(super) fn sync_plugin_queue_fields(&mut self) {
-        let queue_len = self.catalog.queue().len() as u32;
-        let queue_index = if queue_len == 0 {
-            None
-        } else {
-            self.playback
-                .session()
-                .current_media_uri()
-                .and_then(|u| self.catalog.queue().position_of(&u))
-                .map(|ix| ix as u32)
-        };
-        let queue_order = self.catalog.queue_order();
-        let meta = self.plugins.workspace_meta_mut();
-        meta.queue_len = queue_len;
-        meta.queue_index = queue_index;
-        meta.queue_order = queue_order;
-    }
-
-    pub(super) fn sync_plugin_context_meta(&mut self) {
-        self.sync_plugin_workspace_fields();
-        self.sync_plugin_queue_fields();
-        let (video_fps, video_codec, audio_codec) = self
-            .playback
-            .cached_stats()
-            .map(|s| {
-                (
-                    s.video_fps,
-                    (!s.video_codec.trim().is_empty()).then_some(s.video_codec.as_str()),
-                    (!s.audio_codec.trim().is_empty()).then_some(s.audio_codec.as_str()),
-                )
-            })
-            .unwrap_or((None, None, None));
-        let meta = self.plugins.workspace_meta_mut();
-        meta.video_fps = video_fps;
-        update_opt_string_in_place(&mut meta.video_codec, video_codec);
-        update_opt_string_in_place(&mut meta.audio_codec, audio_codec);
-    }
-
-    pub(super) fn with_plugin_ctx<R>(
-        &mut self,
-        f: impl FnOnce(&mut PluginController, PluginContext<'_, S>) -> R,
-    ) -> R {
-        self.sync_plugin_context_meta();
-        let plugins = &mut self.plugins;
-        let player = self.playback.session_mut();
-        let settings = &self.workbench.settings;
-        self.catalog.with_plugin_parts(|store, active_source| {
-            f(
-                plugins,
-                PluginContext {
-                    player,
-                    store,
-                    settings,
-                    active_source,
-                },
-            )
-        })
-    }
-}
-
-fn update_string_in_place(dst: &mut String, src: &str) {
-    if dst.as_str() != src {
-        dst.clear();
-        dst.push_str(src);
-    }
-}
-
-fn update_opt_string_in_place(dst: &mut Option<String>, src: Option<&str>) {
-    match (dst.as_mut(), src) {
-        (Some(existing), Some(val)) => update_string_in_place(existing, val),
-        (None, Some(val)) => *dst = Some(val.to_owned()),
-        (Some(_), None) => *dst = None,
-        (None, None) => {}
     }
 }
 

@@ -6,6 +6,14 @@ use iris_core::locale::UiLocale;
 
 use crate::ui::state::PluginsView;
 
+/// Notice shown on the retired Settings -> Plugins tab.
+pub(in crate::ui) fn plugins_removed_notice(loc: UiLocale) -> &'static str {
+    loc.pick(
+        "插件系统已从本版本中移除。",
+        "The plugin system has been removed from this build.",
+    )
+}
+
 /// Bilingual filter tokens for plugin shortcut rows.
 pub(in crate::ui) const PLUGIN_SHORTCUT_KEYWORDS: &str = "plugin 插件";
 
@@ -663,6 +671,7 @@ pub(in crate::ui) const fn plugin_dir_kind_label(
     kind: RegistryKind,
 ) -> &'static str {
     match kind {
+        RegistryKind::Plugin => loc.pick("插件", "Plugin"),
         RegistryKind::Theme => loc.pick("主题皮肤", "Theme"),
         RegistryKind::Source => loc.pick("数据源", "Source"),
         RegistryKind::Tool => loc.pick("工具", "Tool"),

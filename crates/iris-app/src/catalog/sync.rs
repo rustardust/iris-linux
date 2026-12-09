@@ -11,11 +11,9 @@ use iris_core::catalog::{
 };
 use iris_core::library::{self, FolderEntry, Kind, ScanResult, SortBy, SortOrder};
 use iris_core::media_uri::MediaUri;
-use iris_plugin_host::catalog_item_from_source_entry;
 
 use super::{CatalogController, DirRow};
 use crate::playback::SessionPort;
-use crate::plugins::{ActiveSource, PluginController};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CatalogItemSlot {
@@ -25,13 +23,8 @@ pub(super) struct CatalogItemSlot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum BuiltSourceBase {
-    Local(u64),
-    Plugin {
-        plugin_id: String,
-        source_id: String,
-        pages_rev: u64,
-    },
+pub(super) struct BuiltSourceBase {
+    pub(super) local_rev: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,9 +40,6 @@ pub(super) struct BuiltRowsKey {
     pub(super) search_query: String,
     pub(super) has_up_row: bool,
     pub(super) up_parent: Option<String>,
-    pub(super) load_more_folder: Option<String>,
-    pub(super) load_more_token: Option<String>,
-    pub(super) remote_search_matched: bool,
     pub(super) favorite_gen: u64,
     pub(super) favorite_items_len: usize,
 }
@@ -235,59 +225,24 @@ impl CatalogController {
         false
     }
 
-    fn current_source_key(&self, plugins: &PluginController) -> BuiltSourceKey {
-        match &self.active_source {
-            ActiveSource::Local => BuiltSourceKey {
-                base: BuiltSourceBase::Local(self.local_source_rev),
-                sort: Some((self.sort_by, self.sort_order)),
+    fn current_source_key(&self) -> BuiltSourceKey {
+        BuiltSourceKey {
+            base: BuiltSourceBase {
+                local_rev: self.local_source_rev,
             },
-            ActiveSource::Plugin(view) => BuiltSourceKey {
-                base: BuiltSourceBase::Plugin {
-                    plugin_id: view.plugin_id.clone(),
-                    source_id: view.source_id.clone(),
-                    pages_rev: plugins.browse_pages_rev(),
-                },
-                sort: self.plugin_sort_override,
-            },
+            sort: Some((self.sort_by, self.sort_order)),
         }
     }
 
     fn current_rows_key(&self, source_key: BuiltSourceKey) -> BuiltRowsKey {
         let trimmed = self.search_query.trim();
-        let remote_search_matched = self.filter != MediaFilter::FavoritesOnly
-            && !trimmed.is_empty()
-            && matches!(
-                &self.active_source,
-                ActiveSource::Plugin(ps)
-                    if ps.remote_search_query.as_deref() == Some(trimmed)
-            );
         let (has_up_row, up_parent) = if trimmed.is_empty() && self.filter == MediaFilter::All {
-            match &self.active_source {
-                ActiveSource::Local => (
-                    self.local_dir.folder().and_then(Path::parent).is_some(),
-                    None,
-                ),
-                ActiveSource::Plugin(ps) => {
-                    let at_sub = ps.parent_id.is_some()
-                        || ps
-                            .folder_id
-                            .as_deref()
-                            .is_some_and(|f| !f.is_empty() && f != "/");
-                    (at_sub, ps.parent_id.clone())
-                }
-            }
+            (
+                self.local_dir.folder().and_then(Path::parent).is_some(),
+                None,
+            )
         } else {
             (false, None)
-        };
-        let (load_more_folder, load_more_token) = match &self.active_source {
-            ActiveSource::Plugin(ps) if self.filter != MediaFilter::FavoritesOnly => {
-                if let Some(np) = &ps.next_page {
-                    (ps.folder_id.clone(), Some(np.clone()))
-                } else {
-                    (None, None)
-                }
-            }
-            _ => (None, None),
         };
         BuiltRowsKey {
             source_key,
@@ -295,9 +250,6 @@ impl CatalogController {
             search_query: self.search_query.clone(),
             has_up_row,
             up_parent,
-            load_more_folder,
-            load_more_token,
-            remote_search_matched,
             favorite_gen: if self.filter == MediaFilter::FavoritesOnly {
                 self.favorite_scan_generation
             } else {
@@ -375,23 +327,14 @@ impl CatalogController {
     }
 
     /// Convenience wrapper rebuilding rows from a [`SessionPort`] reference.
-    pub fn rebuild_rows_for_player<S: SessionPort>(
-        &mut self,
-        plugins: &PluginController,
-        player: &S,
-    ) {
+    pub fn rebuild_rows_for_player<S: SessionPort>(&mut self, player: &S) {
         let current_uri = player.current_media_uri();
         let current_local = player.current();
-        self.rebuild_rows(plugins, current_uri.as_ref(), current_local);
+        self.rebuild_rows(current_uri.as_ref(), current_local);
     }
 
     /// Rebuilds sorted source items, media counts, photo filmstrip paths, and filtered `DirRow`s.
-    pub fn rebuild_rows(
-        &mut self,
-        plugins: &PluginController,
-        current_uri: Option<&MediaUri>,
-        current_local: Option<&Path>,
-    ) {
+    pub fn rebuild_rows(&mut self, current_uri: Option<&MediaUri>, current_local: Option<&Path>) {
         self.sync_favorites_from_store();
 
         let fallback_uri = current_uri
@@ -400,7 +343,7 @@ impl CatalogController {
             .flatten();
         let effective_uri = current_uri.or(fallback_uri.as_ref());
 
-        let next_source_key = self.current_source_key(plugins);
+        let next_source_key = self.current_source_key();
         let source_unchanged = self.built_source_key.as_ref() == Some(&next_source_key);
 
         if !source_unchanged {
@@ -412,15 +355,7 @@ impl CatalogController {
                     sort_catalog_items_with_order(&mut self.sorted_source_items, by, order);
                 }
             } else {
-                let mut source_items: Vec<CatalogItem> = match &self.active_source {
-                    ActiveSource::Local => self.local_dir.to_catalog_items(),
-                    ActiveSource::Plugin(view) => plugins
-                        .source_entries(&view.source_id)
-                        .map(|entry| {
-                            catalog_item_from_source_entry(&view.plugin_id, &view.source_id, entry)
-                        })
-                        .collect(),
-                };
+                let mut source_items: Vec<CatalogItem> = self.local_dir.to_catalog_items();
                 if let Some((by, order)) = next_source_key.sort {
                     sort_catalog_items_with_order(&mut source_items, by, order);
                 }
@@ -469,14 +404,7 @@ impl CatalogController {
     ) {
         let query = self.search_query.as_str();
         let trimmed = query.trim();
-        let remote_search_matched = self.filter != MediaFilter::FavoritesOnly
-            && !trimmed.is_empty()
-            && matches!(
-                &self.active_source,
-                ActiveSource::Plugin(ps)
-                    if ps.remote_search_query.as_deref() == Some(trimmed)
-            );
-        let effective_query = if remote_search_matched { "" } else { trimmed };
+        let effective_query = trimmed;
         let needle_lower = if effective_query.is_empty() {
             String::new()
         } else {
@@ -504,32 +432,10 @@ impl CatalogController {
         let mut rows = Vec::with_capacity(est_cap + 2);
         let mut items = Vec::with_capacity(est_cap);
         if trimmed.is_empty() && self.filter == MediaFilter::All {
-            match &self.active_source {
-                ActiveSource::Local => {
-                    if let Some(parent) = self.local_dir.folder().and_then(Path::parent) {
-                        rows.push(DirRow::Up {
-                            parent_local: Some(parent.to_path_buf()),
-                            parent_plugin: None,
-                        });
-                    }
-                }
-                ActiveSource::Plugin(ps) => {
-                    let at_sub = ps.parent_id.is_some()
-                        || ps
-                            .folder_id
-                            .as_deref()
-                            .is_some_and(|f| !f.is_empty() && f != "/");
-                    if at_sub {
-                        rows.push(DirRow::Up {
-                            parent_local: None,
-                            parent_plugin: Some((
-                                ps.plugin_id.clone(),
-                                ps.source_id.clone(),
-                                ps.parent_id.clone(),
-                            )),
-                        });
-                    }
-                }
+            if let Some(parent) = self.local_dir.folder().and_then(Path::parent) {
+                rows.push(DirRow::Up {
+                    parent_local: Some(parent.to_path_buf()),
+                });
             }
         }
 
@@ -596,17 +502,6 @@ impl CatalogController {
             items.push(cloned);
         }
 
-        if let ActiveSource::Plugin(ps) = &self.active_source
-            && let Some(np) = &ps.next_page
-            && self.filter != MediaFilter::FavoritesOnly
-        {
-            rows.push(DirRow::LoadMore {
-                plugin_id: ps.plugin_id.clone(),
-                source_id: ps.source_id.clone(),
-                folder_id: ps.folder_id.clone(),
-                next_page: np.clone(),
-            });
-        }
         self.playable_count = playable_indices.len();
         self.playable_indices = playable_indices;
         self.uri_slots = OnceLock::new();
@@ -650,49 +545,30 @@ impl CatalogController {
         &mut self,
         by: SortBy,
         order: SortOrder,
-        plugins: &PluginController,
         current_uri: Option<&MediaUri>,
         current_local: Option<&Path>,
     ) {
         self.sort_by = by;
         self.sort_order = order;
-        self.rebuild_rows(plugins, current_uri, current_local);
+        self.rebuild_rows(current_uri, current_local);
     }
 
-    /// Cycles the active sort mode and rebuilds rows.
-    ///
-    /// Local folders cycle through the 6 canonical `(SortBy, SortOrder)` modes and update
-    /// `(self.sort_by, self.sort_order)`. Remote plugin sources cycle `None` (native feed
-    /// order) through the 6 modes and back to `None` without mutating the local preference.
+    /// Cycles the active local sort mode and rebuilds rows.
     pub fn cycle_sort(
         &mut self,
-        plugins: &PluginController,
         current_uri: Option<&MediaUri>,
         current_local: Option<&Path>,
     ) -> Option<(SortBy, SortOrder)> {
-        if self.active_source.is_local() {
-            let (next_by, next_ord) = next_sort_mode(self.sort_by, self.sort_order);
-            self.set_sort(next_by, next_ord, plugins, current_uri, current_local);
-            Some((next_by, next_ord))
-        } else {
-            let next = match self.plugin_sort_override {
-                None => Some((SortBy::Name, SortOrder::Asc)),
-                Some((SortBy::Size, SortOrder::Asc)) => None,
-                Some((by, ord)) => Some(next_sort_mode(by, ord)),
-            };
-            self.plugin_sort_override = next;
-            self.rebuild_rows(plugins, current_uri, current_local);
-            next
-        }
+        let (next_by, next_ord) = next_sort_mode(self.sort_by, self.sort_order);
+        self.set_sort(next_by, next_ord, current_uri, current_local);
+        Some((next_by, next_ord))
     }
 
     /// Installs a newly opened [`LocalDirectory`] and bumps `dir_generation` to invalidate any
     /// in-flight folder refresh scan (caller may follow with [`Self::rebuild_rows`]).
     pub fn install_local_directory(&mut self, dir: LocalDirectory) {
         self.bump_dir_generation();
-        self.plugin_sort_override = None;
-        let unchanged = self.active_source.is_local() && self.local_dir == dir;
-        self.active_source = ActiveSource::Local;
+        let unchanged = self.local_dir == dir;
         if !unchanged {
             self.local_dir = dir;
             self.local_source_rev = self.local_source_rev.wrapping_add(1);
@@ -705,19 +581,15 @@ impl CatalogController {
     pub fn set_local_directory(
         &mut self,
         dir: LocalDirectory,
-        plugins: &PluginController,
         current_uri: Option<&MediaUri>,
         current_local: Option<&Path>,
     ) {
         self.install_local_directory(dir);
-        self.rebuild_rows(plugins, current_uri, current_local);
+        self.rebuild_rows(current_uri, current_local);
     }
 
     /// Issues a monotonic [`LocalRefreshTicket`] if a local folder is currently active.
     pub fn begin_local_directory_refresh(&mut self) -> Option<LocalRefreshTicket> {
-        if !self.active_source.is_local() {
-            return None;
-        }
         let folder = self.local_dir.folder()?.to_path_buf();
         let generation = self.bump_dir_generation();
         self.active_local_refresh = Some((generation, folder.clone()));
@@ -733,13 +605,11 @@ impl CatalogController {
         ticket: &LocalRefreshTicket,
         scan: ScanResult,
         media_load_pending: bool,
-        plugins: &PluginController,
         current_uri: Option<&MediaUri>,
         current_local: Option<&Path>,
     ) -> bool {
         let valid = !media_load_pending
             && self.dir_generation == ticket.generation
-            && self.active_source.is_local()
             && self.local_dir.folder() == Some(ticket.folder.as_path())
             && self
                 .active_local_refresh
@@ -754,7 +624,7 @@ impl CatalogController {
         self.local_dir.subfolders = scan.subfolders;
         self.local_source_rev = self.local_source_rev.wrapping_add(1);
         self.built_rows_key = None;
-        self.rebuild_rows(plugins, current_uri, current_local);
+        self.rebuild_rows(current_uri, current_local);
         true
     }
 
@@ -831,40 +701,31 @@ impl CatalogController {
     pub fn sidebar_header_title(&self) -> String {
         let loc = self.locale;
         match self.sidebar_mode {
-            SidebarMode::Files => match &self.active_source {
-                ActiveSource::Local => self
-                    .local_dir
-                    .folder()
-                    .and_then(Path::file_name)
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| {
-                        crate::i18n::sidebar_mode_heading(loc, SidebarMode::Files).into()
-                    }),
-                ActiveSource::Plugin(ps) => ps.title.clone(),
-            },
+            SidebarMode::Files => self
+                .local_dir
+                .folder()
+                .and_then(Path::file_name)
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| {
+                    crate::i18n::sidebar_mode_heading(loc, SidebarMode::Files).into()
+                }),
             mode => crate::i18n::sidebar_mode_heading(loc, mode).into(),
         }
     }
 
     pub fn titlebar_folder_label(&self, has_remote_session_uri: bool) -> String {
         let loc = self.locale;
-        if !self.active_source.is_local() {
-            self.active_source
-                .display_badge()
-                .unwrap_or_else(|| loc.pick("远程数据源", "Remote Source").into())
-        } else {
-            self.local_dir
-                .folder()
-                .and_then(Path::file_name)
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| {
-                    if has_remote_session_uri {
-                        loc.pick("远程媒体", "Remote Media").into()
-                    } else {
-                        loc.pick("未打开", "No Media").into()
-                    }
-                })
-        }
+        self.local_dir
+            .folder()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                if has_remote_session_uri {
+                    loc.pick("远程媒体", "Remote Media").into()
+                } else {
+                    loc.pick("未打开", "No Media").into()
+                }
+            })
     }
 
     pub fn photo_counter_strings(
@@ -875,7 +736,6 @@ impl CatalogController {
     ) -> (String, String) {
         let standalone_remote = self.current_playable_number.is_none()
             && !has_local_current
-            && self.active_source.is_local()
             && self.filter != MediaFilter::FavoritesOnly;
         if standalone_remote {
             if self.is_queue_active(current_uri) {

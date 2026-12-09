@@ -690,23 +690,6 @@ impl WindowShell {
                     self.open_settings_tab(Some(SettingsTab::Plugins));
                     self.notify_ui(cx);
                 }
-                "install_github_plugin" => {
-                    if let Some(spec) = self.plugins().is_github_installing() {
-                        let loc = self.ui_locale();
-                        let msg = match loc {
-                            UiLocale::ZhHans => format!("正在从 GitHub 安装插件：{spec}"),
-                            UiLocale::En => {
-                                format!("Already installing plugin from GitHub: {spec}")
-                            }
-                        };
-                        self.show_toast(msg, cx);
-                    } else {
-                        self.open_builtin_dialog(BuiltinDialog::InstallGithubPlugin, window, cx);
-                    }
-                }
-                "check_plugin_updates" => {
-                    self.trigger_github_plugin_update_check(None, cx);
-                }
                 _ => {}
             },
             PaletteTarget::ResetAppearance => self.reset_appearance(window, cx),

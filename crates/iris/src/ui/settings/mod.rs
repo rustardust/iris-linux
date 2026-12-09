@@ -6,10 +6,6 @@ mod backup;
 mod file_associations;
 mod general;
 mod playback;
-mod plugin_diagnostics;
-mod plugin_directory;
-mod plugin_github;
-mod plugins;
 mod presets;
 mod shortcuts;
 mod tracks;
@@ -336,8 +332,7 @@ impl WindowShell {
             Some(SettingsSubView::Playback(view)) => self.overlays.playback_view = view,
             Some(SettingsSubView::Tracks(view)) => self.overlays.tracks_view = view,
             Some(SettingsSubView::Plugins(view)) => {
-                self.show_plugins_view(view, window, cx);
-                return;
+                self.overlays.plugins_view = view;
             }
             None => {}
         }
@@ -503,9 +498,10 @@ pub(in crate::ui) fn render_settings(
             SettingsTab::Shortcuts => {
                 shortcuts::settings_shortcuts(model, window, t, cx).into_any_element()
             }
-            SettingsTab::Plugins => {
-                plugins::settings_plugins(model, window, t, cx).into_any_element()
-            }
+            SettingsTab::Plugins => div()
+                .p(px(16.))
+                .child(s_str::workspace::plugins_removed_notice(loc))
+                .into_any_element(),
         };
         vec![page]
     };

@@ -20,7 +20,6 @@ use crate::catalog::{
     default_playlist_export_dir,
 };
 use crate::playback::{NowPlayingSnapshot, SessionPort};
-use crate::plugins::PluginBatchOutcome;
 use crate::workbench::WorkbenchDomainChanges;
 
 /// Outcome of committing an asynchronous local, multi-queue, or direct remote media open.
@@ -43,17 +42,13 @@ pub enum MediaOpenCommit {
 
 impl<S: SessionPort> AppModel<S> {
     pub fn has_media_load_pending(&self) -> bool {
-        self.playback.pending_path().is_some()
-            || self.catalog.has_remote_load()
-            || self.plugins.has_pending_resolve()
+        self.playback.pending_path().is_some() || self.catalog.has_remote_load()
     }
 
-    /// Cancels any in-flight plugin `resolve` request, remote probe, or local prepare generation.
+    /// Cancels any in-flight remote probe or local prepare generation.
     pub fn cancel_in_flight_media_loads(&mut self) -> bool {
-        let was_resolving = self.plugins.cancel_resolve_load();
         let was_remote = self.catalog.cancel_remote_load();
-        self.playback
-            .cancel_in_flight_load(was_resolving || was_remote)
+        self.playback.cancel_in_flight_load(was_remote)
     }
 
     pub fn cancel_remote_media_load(&mut self) -> bool {
@@ -66,7 +61,7 @@ impl<S: SessionPort> AppModel<S> {
         self.catalog.save_progress_sync(
             progress,
             self.workbench.settings.resume_playback,
-            self.plugins.scoped_released(),
+            false,
             now,
         );
     }
@@ -76,7 +71,7 @@ impl<S: SessionPort> AppModel<S> {
         self.catalog.maybe_periodic_flush(
             progress,
             self.workbench.settings.resume_playback,
-            self.plugins.scoped_released(),
+            false,
             now,
         )
     }
@@ -85,10 +80,9 @@ impl<S: SessionPort> AppModel<S> {
         self.catalog.complete_store_flush(receipt)
     }
 
-    /// Synchronizes plugin stream ownership, catalog rows, recent history, and initial photo view
-    /// mode immediately after a local, remote, or plugin-admitted media load succeeds.
+    /// Synchronizes catalog rows, recent history, and initial photo view mode immediately
+    /// after a local or remote media load succeeds.
     pub fn finish_media_open(&mut self) {
-        self.plugins.sync_media_open_state(self.playback.session());
         let (cur_uri, share_identity, title) = {
             let session = self.playback.session();
             (
@@ -100,20 +94,18 @@ impl<S: SessionPort> AppModel<S> {
         self.catalog
             .record_media_opened(cur_uri, share_identity, title.as_deref());
         self.catalog
-            .rebuild_rows_for_player(&self.plugins, self.playback.session());
+            .rebuild_rows_for_player(self.playback.session());
         self.playback
             .on_media_open_succeeded(self.workbench.settings.photo_default);
     }
 
     pub fn begin_local_path_open(&mut self, path: &Path) -> (u64, Option<(PathBuf, ScanResult)>) {
-        self.plugins.clear_active_stream_meta();
         let cached = self.catalog.cached_parent_scan(path);
         let generation = self.playback.begin_local_load(Some(path.to_path_buf()));
         (generation, cached)
     }
 
     pub fn begin_local_batch_open(&mut self, first: Option<PathBuf>) -> u64 {
-        self.plugins.clear_active_stream_meta();
         self.playback.begin_local_load(first)
     }
 
@@ -123,14 +115,8 @@ impl<S: SessionPort> AppModel<S> {
         (generation, cancel, slot)
     }
 
-    pub fn prepare_direct_remote_entry(&mut self) -> PluginBatchOutcome {
-        let mut out = self.catalog.close_plugin_browse(&mut self.plugins);
-        self.plugins.clear_active_stream_meta();
-        self.reconcile_plugin_outcome(&mut out);
-        if !out.domain.catalog_changed && !out.domain.favorites_changed {
-            self.rebuild_directory_rows();
-        }
-        out
+    pub fn prepare_direct_remote_entry(&mut self) {
+        self.rebuild_directory_rows();
     }
 
     pub fn step_media(&mut self, delta: isize, wrap: bool, now: Instant) -> StepAction {
@@ -140,19 +126,14 @@ impl<S: SessionPort> AppModel<S> {
             .map(Path::to_path_buf)
             .map(MediaUri::Local)
             .or_else(|| self.playback.session().current_media_uri());
-        let mut action = self.catalog.step(
-            &mut self.plugins,
+        self.catalog.step(
             self.playback.session_mut(),
             &self.workbench.settings,
             cur.as_ref(),
             delta,
             wrap,
             now,
-        );
-        if let StepAction::PluginPlaylist(ref mut out) = action {
-            self.reconcile_plugin_outcome(out);
-        }
-        action
+        )
     }
 
     pub fn can_step_media(&self, delta: isize) -> bool {
@@ -162,20 +143,16 @@ impl<S: SessionPort> AppModel<S> {
             .map(Path::to_path_buf)
             .map(MediaUri::Local)
             .or_else(|| self.playback.session().current_media_uri());
-        self.catalog
-            .can_step_media(&self.plugins, cur.as_ref(), delta)
+        self.catalog.can_step_media(cur.as_ref(), delta)
     }
 
     pub fn cycle_sort(&mut self) -> (Option<(SortBy, SortOrder)>, WorkbenchDomainChanges) {
         let cur_uri = self.playback.session().current_media_uri();
         let cur_local = self.playback.session().current();
-        let is_local = self.catalog.active_source().is_local();
-        let next = self
-            .catalog
-            .cycle_sort(&self.plugins, cur_uri.as_ref(), cur_local);
-        let changes = match (is_local, next) {
-            (true, Some((by, ord))) => self.workbench.set_sort_preference(by, ord),
-            _ => WorkbenchDomainChanges::empty(),
+        let next = self.catalog.cycle_sort(cur_uri.as_ref(), cur_local);
+        let changes = match next {
+            Some((by, ord)) => self.workbench.set_sort_preference(by, ord),
+            None => WorkbenchDomainChanges::empty(),
         };
         (next, changes)
     }
@@ -192,108 +169,25 @@ impl<S: SessionPort> AppModel<S> {
 
     pub fn rebuild_directory_rows(&mut self) {
         self.catalog
-            .rebuild_rows_for_player(&self.plugins, self.playback.session());
+            .rebuild_rows_for_player(self.playback.session());
     }
 
-    pub fn submit_directory_search(
-        &mut self,
-        query: String,
-        now: Instant,
-    ) -> Option<(bool, PluginBatchOutcome)> {
+    pub fn submit_directory_search(&mut self, query: String) {
         let cur_uri = self.playback.session().current_media_uri();
         self.catalog.set_search_query(query, cur_uri.as_ref());
-        let (started, mut out) =
-            self.catalog
-                .submit_directory_search(&mut self.plugins, cur_uri.as_ref(), now)?;
-        self.reconcile_plugin_outcome(&mut out);
-        Some((started, out))
+        self.catalog.submit_directory_search(cur_uri.as_ref());
     }
 
-    pub fn clear_directory_search(&mut self, now: Instant) -> Option<(bool, PluginBatchOutcome)> {
+    pub fn clear_directory_search(&mut self) {
         let cur_uri = self.playback.session().current_media_uri();
-        let (started, mut out) =
-            self.catalog
-                .clear_directory_search(&mut self.plugins, cur_uri.as_ref(), now)?;
-        self.reconcile_plugin_outcome(&mut out);
-        Some((started, out))
+        self.catalog.clear_directory_search(cur_uri.as_ref());
     }
 
-    pub fn refresh_plugin_source(
-        &mut self,
-        plugin_id: &str,
-        source_id: &str,
-        query: String,
-        search_open: bool,
-        now: Instant,
-    ) -> Option<(bool, PluginBatchOutcome)> {
-        self.set_search_query(query);
-        let (started, mut out) = self.catalog.refresh_plugin_source(
-            &mut self.plugins,
-            plugin_id,
-            source_id,
-            search_open,
-            now,
-        )?;
-        self.reconcile_plugin_outcome(&mut out);
-        Some((started, out))
-    }
-
-    pub fn select_plugin_source_filter(
-        &mut self,
-        query: String,
-        filter_id: &str,
-        value: Option<String>,
-        search_open: bool,
-        now: Instant,
-    ) -> Option<(bool, PluginBatchOutcome)> {
-        self.set_search_query(query);
-        let (started, mut out) = self.catalog.select_plugin_source_filter(
-            &mut self.plugins,
-            filter_id,
-            value,
-            search_open,
-            now,
-        )?;
-        self.reconcile_plugin_outcome(&mut out);
-        Some((started, out))
-    }
-
-    pub fn browse_plugin_source(
-        &mut self,
-        plugin_id: &str,
-        source_id: &str,
-        folder_id: Option<String>,
-        page: Option<String>,
-        query: Option<String>,
-        now: Instant,
-    ) -> (bool, PluginBatchOutcome) {
-        let (started, mut out) = self.catalog.browse_plugin_source(
-            &mut self.plugins,
-            plugin_id,
-            source_id,
-            folder_id,
-            page,
-            query,
-            now,
-        );
-        self.reconcile_plugin_outcome(&mut out);
-        (started, out)
-    }
-
-    pub fn browse_local_source(&mut self) -> PluginBatchOutcome {
+    pub fn browse_local_source(&mut self) {
         let cur_uri = self.playback.session().current_media_uri();
         let cur_local = self.playback.session().current();
-        let mut out =
-            self.catalog
-                .browse_local_source(&mut self.plugins, cur_uri.as_ref(), cur_local);
-        self.reconcile_plugin_outcome(&mut out);
-        out
-    }
-
-    pub fn close_plugin_browse(&mut self) -> PluginBatchOutcome {
-        let mut out = self.catalog.close_plugin_browse(&mut self.plugins);
-        self.reconcile_plugin_outcome(&mut out);
-        out
+        self.catalog
+            .browse_local_source(cur_uri.as_ref(), cur_local);
     }
 
     pub fn begin_local_directory_refresh(&mut self) -> Option<(LocalRefreshTicket, u64)> {
@@ -318,7 +212,6 @@ impl<S: SessionPort> AppModel<S> {
             ticket,
             scan,
             media_pending,
-            &self.plugins,
             cur_uri.as_ref(),
             cur_local,
         )
@@ -338,15 +231,13 @@ impl<S: SessionPort> AppModel<S> {
         let cur_uri = self.playback.session().current_media_uri();
         let cur_local = self.playback.session().current();
         self.catalog
-            .toggle_favorite(uri, &self.plugins, cur_uri.as_ref(), cur_local)
+            .toggle_favorite(uri, cur_uri.as_ref(), cur_local)
     }
 
     pub fn toggle_current_favorite(&mut self) -> Option<(MediaUri, bool)> {
         let uri = self.playback.session().current_media_uri()?;
         let cur_local = self.playback.session().current();
-        let now_fav = self
-            .catalog
-            .toggle_favorite(&uri, &self.plugins, Some(&uri), cur_local);
+        let now_fav = self.catalog.toggle_favorite(&uri, Some(&uri), cur_local);
         Some((uri, now_fav))
     }
 

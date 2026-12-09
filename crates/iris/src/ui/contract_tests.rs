@@ -22,44 +22,6 @@ fn dummy_img() -> Arc<RenderImage> {
     Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]))
 }
 
-fn sample_plugin_modal() -> PluginModal {
-    PluginModal {
-        id: "webdav-auth".into(),
-        title: "添加 WebDAV".into(),
-        subtitle: None,
-        submit_label: Some("连接".into()),
-        cancel_label: Some("取消".into()),
-        timer: None,
-        widgets: vec![
-            Widget::Input {
-                id: "url".into(),
-                label: Some("地址".into()),
-                value: "https://dav.example.com".into(),
-                placeholder: String::new(),
-                secret: false,
-                action_id: None,
-            },
-            Widget::Input {
-                id: "pass".into(),
-                label: Some("密码".into()),
-                value: String::new(),
-                placeholder: String::new(),
-                secret: true,
-                action_id: None,
-            },
-            Widget::Toggle {
-                id: "ro".into(),
-                label: "只读".into(),
-                checked: true,
-                action_id: None,
-            },
-        ],
-        width: None,
-        max_height: None,
-        hide_footer: false,
-    }
-}
-
 #[test]
 fn thumb_cache_enforces_concurrency_and_lru_eviction() {
     let mut cache = ThumbCache::default();
@@ -394,94 +356,6 @@ fn overlay_mutual_exclusion_and_escape_priority_never_skip_or_stall() {
 }
 
 #[test]
-fn plugin_modal_async_submit_retains_inputs_until_close_or_cancel() {
-    let mut modal_state = iris_app::PluginModalState::default();
-    let mut buf = TextInputBuffers::default();
-    let modal = sample_plugin_modal();
-    buf.form_fields
-        .insert("sb:notes:draft".into(), TextInputState::with_text("keep"));
-
-    assert!(buf.sync_plugin_modal(Some(("iris.webdav", &modal))));
-    buf.form_fields.insert(
-        "modal:iris.webdav:webdav-auth:url".into(),
-        TextInputState::with_text("https://nas.local:5006"),
-    );
-    buf.form_fields.insert(
-        "modal:iris.webdav:webdav-auth:pass".into(),
-        TextInputState::with_text("bad-pass"),
-    );
-
-    // 1. Submit marks submitting state, debounces rapid re-click, and preserves inputs.
-    let vals = modal_state
-        .begin_submit(
-            "iris.webdav",
-            &modal,
-            buf.collect_modal_values("iris.webdav", &modal),
-        )
-        .expect("first submit proceeds");
-    assert_eq!(
-        vals.get("url").map(String::as_str),
-        Some("https://nas.local:5006")
-    );
-    assert_eq!(vals.get("pass").map(String::as_str), Some("bad-pass"));
-    assert_eq!(vals.get("ro").map(String::as_str), Some("true"));
-    assert!(
-        modal_state
-            .begin_submit(
-                "iris.webdav",
-                &modal,
-                buf.collect_modal_values("iris.webdav", &modal),
-            )
-            .is_none()
-    );
-
-    // Validation error (Toast or re-sent same-id OpenModal): user's inputs stay intact!
-    modal_state.clear_submitting_for("iris.webdav");
-    assert!(!buf.sync_plugin_modal(Some(("iris.webdav", &modal))));
-    assert_eq!(
-        buf.form_fields["modal:iris.webdav:webdav-auth:url"].text(),
-        "https://nas.local:5006"
-    );
-    assert_eq!(
-        buf.form_fields["modal:iris.webdav:webdav-auth:pass"].text(),
-        "bad-pass"
-    );
-
-    // 2. Retry succeeds and plugin emits `CloseModal` -> cleans `modal:*`, keeps `sb:*`.
-    assert!(
-        modal_state
-            .begin_submit(
-                "iris.webdav",
-                &modal,
-                buf.collect_modal_values("iris.webdav", &modal),
-            )
-            .is_some()
-    );
-    modal_state.on_cancel();
-    buf.clear_modal_fields();
-    assert!(!modal_state.is_submitting("iris.webdav", "webdav-auth"));
-    assert!(!buf.form_fields.keys().any(|k| k.starts_with("modal:")));
-    assert_eq!(buf.form_fields["sb:notes:draft"].text(), "keep");
-
-    // 3. Re-open, submit (simulating hung plugin), then `ModalCancel` -> cleans `modal:*`.
-    assert!(buf.sync_plugin_modal(Some(("iris.webdav", &modal))));
-    assert!(
-        modal_state
-            .begin_submit(
-                "iris.webdav",
-                &modal,
-                buf.collect_modal_values("iris.webdav", &modal),
-            )
-            .is_some()
-    );
-    modal_state.on_cancel();
-    buf.clear_modal_fields();
-    assert!(!modal_state.is_submitting("iris.webdav", "webdav-auth"));
-    assert!(buf.active_form_key.is_none());
-    assert!(!buf.form_fields.keys().any(|k| k.starts_with("modal:")));
-}
-
-#[test]
 fn inline_destructive_confirmation_arms_confirms_and_expires() {
     use std::time::{Duration, Instant};
 
@@ -511,26 +385,6 @@ fn inline_destructive_confirmation_arms_confirms_and_expires() {
     // close_all clears any armed confirmation.
     ov.close_all();
     assert!(!ov.is_confirming("clear-progress", t0 + ttl + Duration::from_secs(1)));
-}
-
-#[test]
-fn plugin_modal_feedback_clears_inline_error_on_non_text_edit() {
-    let mut modal_state = iris_app::PluginModalState::default();
-    let buf = TextInputBuffers::default();
-    let modal = sample_plugin_modal();
-    assert!(
-        modal_state
-            .begin_submit(
-                "iris.webdav",
-                &modal,
-                buf.collect_modal_values("iris.webdav", &modal),
-            )
-            .is_some()
-    );
-    modal_state.set_error("验证失败");
-    modal_state.clear_feedback();
-    assert!(!modal_state.is_submitting("iris.webdav", "webdav-auth"));
-    assert!(modal_state.error().is_none());
 }
 
 #[test]
@@ -636,76 +490,6 @@ fn five_layer_input_priority_stack_enforces_recorder_text_modal_workspace_and_fu
 }
 
 #[test]
-fn stream_meta_cleanup_clears_matching_plugin_or_source_and_variants_popover() {
-    use iris_api::StreamVariant;
-    use iris_app::ActiveStreamMeta;
-
-    let sample_meta = || ActiveStreamMeta {
-        plugin_id: Some("plugin.demo".into()),
-        source_id: Some("srv-a".into()),
-        entry_id: Some("ep-1".into()),
-        variants: vec![StreamVariant {
-            id: "1080p".into(),
-            label: "1080P".into(),
-        }],
-        active_variant: Some("1080p".into()),
-    };
-
-    let meta = sample_meta();
-    let mut overlays = OverlayState {
-        popover: Some(PopoverKind::Variants),
-        popover_index: Some(0),
-        ..Default::default()
-    };
-
-    assert!(!meta.matches_source(Some("plugin.other"), None));
-    assert!(!meta.matches_source(Some("plugin.demo"), Some("srv-b")));
-    assert!(meta.matches_source(Some("plugin.demo"), Some("srv-a")));
-    assert!(meta.matches_source(Some("plugin.demo"), None));
-    assert!(meta.matches_source(None, None));
-
-    overlays.close_variants_popover();
-    assert_eq!(overlays.popover, None);
-    assert_eq!(overlays.popover_index, None);
-
-    overlays.popover = Some(PopoverKind::Speed);
-    overlays.close_variants_popover();
-    assert_eq!(overlays.popover, Some(PopoverKind::Speed));
-}
-
-#[test]
-fn stacked_consent_sheets_and_modal_error_clear_do_not_clobber_active_state() {
-    use iris_api::v2::Id;
-    use std::collections::BTreeSet;
-
-    // Stacked Origin (Id(2)) submitting while background Review (Id(1)) completes or is replaced.
-    let mut consent_busy = BTreeSet::new();
-    consent_busy.insert(Id(1));
-    consent_busy.insert(Id(2));
-    consent_busy.remove(&Id(1));
-    assert!(consent_busy.contains(&Id(2)));
-
-    // Unassociated plugin Notice::Error (`request.is_none()`) clears modal submitting state,
-    // while unrelated catalog/origin request errors (`request.is_some()`) leave modal intact.
-    let mut modal_state = iris_app::PluginModalState::default();
-    let buf = TextInputBuffers::default();
-    let modal = sample_plugin_modal();
-    assert!(
-        modal_state
-            .begin_submit(
-                "iris.webdav",
-                &modal,
-                buf.collect_modal_values("iris.webdav", &modal),
-            )
-            .is_some()
-    );
-    assert!(!modal_state.clear_submitting_for("other.plugin"));
-    assert!(modal_state.is_submitting("iris.webdav", "webdav-auth"));
-    assert!(modal_state.clear_submitting_for("iris.webdav"));
-    assert!(!modal_state.is_submitting("iris.webdav", "webdav-auth"));
-}
-
-#[test]
 fn scrollbar_pointer_offset_and_hit_test_cover_bounds_and_round_trip() {
     use super::kit::list_row::{
         ThumbHit, scrollbar_geometry, scrollbar_offset_for_pointer, thumb_hit_test,
@@ -769,72 +553,6 @@ fn scrollbar_pointer_offset_and_hit_test_cover_bounds_and_round_trip() {
         }
         other => panic!("expected bottom TrackJump, got {other:?}"),
     }
-}
-
-#[test]
-fn list_cursor_skips_dividers_and_plugin_headers_in_both_directions() {
-    use super::nav::ListCursor;
-
-    // Layout: [Divider, Item(1), Divider, Header, Item(4), Item(5), Divider, Header, Item(8), Divider]
-    let selectable = [
-        false, true, false, false, true, true, false, false, true, false,
-    ];
-    let len = selectable.len();
-
-    assert_eq!(
-        ListCursor::skip_non_selectable(None, 1, len, |i| selectable[i]),
-        Some(1)
-    );
-    assert_eq!(
-        ListCursor::skip_non_selectable(None, -1, len, |i| selectable[i]),
-        Some(8)
-    );
-    assert_eq!(
-        ListCursor::skip_non_selectable(Some(1), 1, len, |i| selectable[i]),
-        Some(4)
-    );
-    assert_eq!(
-        ListCursor::skip_non_selectable(Some(4), 1, len, |i| selectable[i]),
-        Some(5)
-    );
-    assert_eq!(
-        ListCursor::skip_non_selectable(Some(5), 1, len, |i| selectable[i]),
-        Some(8)
-    );
-    assert_eq!(
-        ListCursor::skip_non_selectable(Some(8), 1, len, |i| selectable[i]),
-        Some(1)
-    );
-    assert_eq!(
-        ListCursor::skip_non_selectable(Some(1), -1, len, |i| selectable[i]),
-        Some(8)
-    );
-    assert_eq!(
-        ListCursor::skip_non_selectable(Some(4), -1, len, |i| selectable[i]),
-        Some(1)
-    );
-    assert_eq!(
-        ListCursor::edge_selectable(false, len, |i| selectable[i]),
-        Some(1)
-    );
-    assert_eq!(
-        ListCursor::edge_selectable(true, len, |i| selectable[i]),
-        Some(8)
-    );
-
-    // Degenerate cases: empty or all dividers/headers never panic or loop.
-    assert_eq!(ListCursor::skip_non_selectable(None, 1, 0, |_| true), None);
-    assert_eq!(
-        ListCursor::skip_non_selectable(Some(0), 1, 4, |_| false),
-        None
-    );
-    assert_eq!(ListCursor::edge_selectable(false, 3, |_| false), None);
-    assert_eq!(ListCursor::clamp(Some(9), 4), Some(3));
-    assert_eq!(ListCursor::clamp(Some(0), 0), None);
-    assert_eq!(ListCursor::move_by(Some(0), -1, 3), Some(2));
-    assert_eq!(ListCursor::move_by(Some(2), 1, 3), Some(0));
-    assert_eq!(ListCursor::edge(false, 5), Some(0));
-    assert_eq!(ListCursor::edge(true, 5), Some(4));
 }
 
 #[test]
@@ -1669,11 +1387,11 @@ fn dock_slot_reclamation_popover_clamping_and_sidebar_nav_firewall_hold_under_sc
 #[test]
 fn presets_bind_cycle_and_direct_shortcuts_search_index_and_repaint_predicate() {
     use gpui::{Action, KeyContext, Keystroke};
+    use iris_app::DirtySlots;
     use iris_app::PluginDomainChanges;
     use iris_core::keymap::Keymap;
     use iris_core::library::Kind;
     use iris_core::locale::UiLocale;
-    use iris_plugin_host::DirtySlots;
 
     use super::actions::{ActivatePreset, CyclePreset, runtime_bindings};
     use super::build_root_key_context;

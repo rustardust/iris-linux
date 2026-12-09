@@ -45,14 +45,9 @@ impl WindowShell {
         self.catalog_ui.dir_focus_index = None;
         self.catalog_ui.auto_load_more_key = None;
         self.reset_directory_scroll();
-        let out = self.app.browse_local_source();
+        self.app.browse_local_source();
         self.plugin_ui.browse_timeout = None;
-        if out
-            .effects
-            .contains(&iris_app::PluginSideEffect::ResetThumbnails)
-        {
-            self.plugin_ui.thumbnails.reset();
-        }
+        self.plugin_ui.thumbnails.reset();
         self.sync_view_timer(cx);
         self.ensure_filmstrip_thumbnails(cx);
         self.notify_ui(cx);
@@ -130,17 +125,10 @@ impl WindowShell {
                 self.notify_ui(cx);
                 self.open_path(&path, cx);
             }
-            BookmarkAction::BrowsePlugin {
-                plugin_id,
-                source_id,
-                folder_id,
-            } => {
-                self.sync_view_timer(cx);
-                self.browse_plugin_source(&plugin_id, &source_id, folder_id, None, None, cx);
-            }
             BookmarkAction::OpenDirectStream { url, title } => {
                 self.open_direct_stream_url(&url, title, cx);
             }
+            BookmarkAction::Unavailable => {}
         }
     }
 
@@ -346,14 +334,9 @@ impl WindowShell {
                 );
             }
             DirectStreamTarget::Remote(req) => {
-                let out = self.app.prepare_direct_remote_entry();
+                self.app.prepare_direct_remote_entry();
                 self.plugin_ui.browse_timeout = None;
-                if out
-                    .effects
-                    .contains(&iris_app::PluginSideEffect::ResetThumbnails)
-                {
-                    self.plugin_ui.thumbnails.reset();
-                }
+                self.plugin_ui.thumbnails.reset();
                 self.overlays.close_variants_popover();
                 self.sync_favorite_scan_handle();
                 self.open_remote_media(*req, cx);
@@ -413,9 +396,6 @@ impl WindowShell {
             }
             StepAction::OpenCatalogItem(item) => {
                 self.open_catalog_item(item, cx);
-            }
-            StepAction::PluginPlaylist(out) => {
-                self.apply_plugin_outcome(out, None, cx);
             }
             StepAction::EndOfQueue => {
                 if !wrap {

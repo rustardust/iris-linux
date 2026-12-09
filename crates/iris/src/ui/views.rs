@@ -2,9 +2,9 @@
 //! predicates guarding unnecessary frame invalidation (e.g. hidden fullscreen chrome).
 
 use gpui::{App, Context, Entity, Window};
+use iris_app::DirtySlots;
 use iris_app::{PlaybackDomainChanges, PluginDomainChanges};
 use iris_core::library::Kind;
-use iris_plugin_host::DirtySlots;
 
 use super::WindowShell;
 
@@ -82,9 +82,9 @@ pub(in crate::ui) const fn should_repaint_playback(
 #[cfg(test)]
 mod tests {
     use super::{should_repaint_playback, should_repaint_plugin_outcome};
+    use iris_app::DirtySlots;
     use iris_app::{PlaybackDomainChanges, PluginDomainChanges};
     use iris_core::library::Kind;
-    use iris_plugin_host::DirtySlots;
 
     #[test]
     fn plugin_repaint_skips_hidden_sidebar_and_hidden_dock_slots() {

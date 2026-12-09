@@ -6,16 +6,20 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use iris_api::v2::ErrorCode;
 use iris_core::library::Kind;
 use iris_core::media_uri::MediaUri;
-use iris_core::store::{AnnotationEdit, AnnotationSnapshot, ProgressFlush, QueueStoreError, Store};
+use iris_core::store::{ProgressFlush, QueueStoreError, Store};
 
 use super::CatalogController;
-use crate::plugins::{
-    DEFAULT_PLUGIN_MEDIA_TITLE, PendingHostAnnotation, PlayerProgress, PluginBatchOutcome,
-    PluginController, SessionPort, should_record_progress,
-};
+use crate::playback::PlayerProgress;
+
+/// Placeholder title used for remote media without a resolved name.
+pub const DEFAULT_REMOTE_MEDIA_TITLE: &str = "Network Media";
+
+/// Returns whether playback progress should be persisted under the current policy.
+pub fn should_record_progress(resume_playback: bool, scoped_released: bool) -> bool {
+    resume_playback && !scoped_released
+}
 
 /// Interval between periodic background progress flushes during active playback.
 pub const SAVE_EVERY: Duration = Duration::from_secs(5);
@@ -261,15 +265,13 @@ impl CatalogController {
                     MediaUri::Local(_) => None,
                     MediaUri::Plugin { .. } | MediaUri::HttpUrl(_) => current_title
                         .map(str::trim)
-                        .filter(|t| !t.is_empty() && *t != DEFAULT_PLUGIN_MEDIA_TITLE)
+                        .filter(|t| !t.is_empty() && *t != DEFAULT_REMOTE_MEDIA_TITLE)
                         .map(str::to_owned),
                 };
                 self.store.push_recent_with_title(&uri, title.as_deref());
                 self.reconcile_plugin_store_edits();
             }
-        } else if let Some(dir) = self.local_dir.folder().map(Path::to_path_buf)
-            && self.active_source.is_local()
-        {
+        } else if let Some(dir) = self.local_dir.folder().map(Path::to_path_buf) {
             self.store.push_recent_path(&dir);
             self.reconcile_plugin_store_edits();
         }
@@ -279,14 +281,13 @@ impl CatalogController {
     pub fn toggle_favorite(
         &mut self,
         uri: &MediaUri,
-        plugins: &PluginController,
         current_uri: Option<&MediaUri>,
         current_local: Option<&Path>,
     ) -> bool {
         let added = self.store.toggle_favorite(uri);
         self.reconcile_plugin_store_edits();
         if self.filter == iris_core::catalog::MediaFilter::FavoritesOnly {
-            self.rebuild_rows(plugins, current_uri, current_local);
+            self.rebuild_rows(current_uri, current_local);
         } else {
             self.sync_favorites_from_store();
             let fallback_uri = current_uri
@@ -351,25 +352,5 @@ impl CatalogController {
         } else {
             0.
         }
-    }
-
-    pub fn begin_host_annotation<P: SessionPort>(
-        &self,
-        plugins: &mut PluginController,
-        player: &P,
-        edit: Option<AnnotationEdit>,
-    ) -> Result<Option<PendingHostAnnotation>, PluginBatchOutcome> {
-        plugins.begin_host_annotation(player, &self.store, edit)
-    }
-
-    pub fn finish_host_annotation(
-        &mut self,
-        plugins: &mut PluginController,
-        saving: bool,
-        result: Result<AnnotationSnapshot, ErrorCode>,
-    ) -> (bool, PluginBatchOutcome) {
-        let out = plugins.finish_host_annotation(&mut self.store, saving, result);
-        self.reconcile_plugin_store_edits();
-        out
     }
 }

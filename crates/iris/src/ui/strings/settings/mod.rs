@@ -707,11 +707,11 @@ mod tests {
 
     use super::{
         AppearanceView, GeneralView, LANGUAGE_ROW_TITLE, SETTINGS_SEARCH_INDEX, SettingsSubView,
-        appearance_view_label, chrome_style_pref_options, config_paths_section_label, fit_window_to_video_options,
-        general_view_label, history_cleanup_section_label, language_row_desc,
-        locale_switched_toast, media, osd_anchor_options, prune_missing_btn, pruned_missing_toast,
-        resolved_chrome_style_label, search_target_badge, side_options, sub_view_label, tab_label,
-        window_startup_copy, window_startup_options, workspace,
+        appearance_view_label, chrome_style_pref_options, config_paths_section_label,
+        fit_window_to_video_options, general_view_label, history_cleanup_section_label,
+        language_row_desc, locale_switched_toast, media, osd_anchor_options, prune_missing_btn,
+        pruned_missing_toast, resolved_chrome_style_label, search_target_badge, side_options,
+        sub_view_label, tab_label, window_startup_copy, window_startup_options, workspace,
     };
     use crate::ui::settings::SETTINGS_TABS;
     use crate::ui::state::SettingsTab;

@@ -22,6 +22,7 @@ mod action_playback;
 mod action_view;
 mod actions;
 mod chrome;
+mod compat;
 mod context_menu;
 mod controls;
 #[cfg(any(debug_assertions, feature = "devtools"))]
@@ -32,7 +33,6 @@ mod info;
 mod kit;
 mod nav;
 mod palette;
-mod plugin_ctrl;
 mod plugin_runtime;
 mod plugin_ui;
 mod popover;
@@ -59,8 +59,7 @@ use gpui::{
 use iris_api::TitlebarMode;
 use iris_app::{
     AppModel, CatalogController, InitialWindowMode, MediaKeyInput, MediaKeyOutcome,
-    PlaybackController, PlaybackView, PluginController, StartupWorkbench,
-    WindowShutdownCoordinator,
+    PlaybackController, PlaybackView, StartupWorkbench, WindowShutdownCoordinator,
 };
 use iris_core::input::{self, PointerCommand, PointerInput};
 use iris_core::keymap::Keymap;
@@ -88,10 +87,10 @@ pub(in crate::ui) struct WindowShell {
     focus: FocusHandle,
     viewport: Viewport,
     catalog_ui: CatalogUiState,
+    plugin_ui: plugin_ui::PluginUiState,
     overlays: OverlayState,
     text_inputs: TextInputHub,
     chrome: WindowChromeState,
-    plugin_ui: plugin_runtime::PluginUiState,
     shutdown: WindowShutdownCoordinator,
     sleep_preventer: SleepPreventer,
     _pinch_monitor: Option<PinchMonitor>,
@@ -99,13 +98,11 @@ pub(in crate::ui) struct WindowShell {
     root_view: Option<WeakEntity<IrisWindow>>,
     _subscriptions: Vec<Subscription>,
     _events: Task<()>,
-    _plugin_events: Task<()>,
 }
 
 impl WindowShell {
     fn new(
         session: Session,
-        plugin_host: iris_plugin_host::PluginHost,
         startup: StartupWorkbench,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -117,9 +114,8 @@ impl WindowShell {
             && startup.settings().window_height.is_some();
         let opening_fullscreen = initial_window.mode == InitialWindowMode::Fullscreen;
         let opening_maximized = initial_window.mode == InitialWindowMode::Maximized;
-        let (mut app, mut rx, mut plugin_wake_rx) =
-            AppModel::open_window(session, plugin_host, startup, now)
-                .expect("open window app model");
+        let (mut app, mut rx) =
+            AppModel::open_window(session, startup, now).expect("open window app model");
         let ui_locale = app.set_system_locale_tag(platform::system_locale_tag());
         cx.set_global(ActiveLocale(ui_locale));
         let attach_slot = app
@@ -277,17 +273,6 @@ impl WindowShell {
             }
         });
 
-        let plugin_events = cx.spawn_in(window, async move |this, cx| {
-            while plugin_wake_rx.next().await.is_some() {
-                if this
-                    .update_in(cx, |this, window, cx| this.poll_plugins(window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-
         let pinch_monitor = PinchMonitor::attach(window).map(|(monitor, mut pinch_rx)| {
             cx.spawn(async move |this, cx| {
                 while let Some(ev) = pinch_rx.next().await {
@@ -391,6 +376,7 @@ impl WindowShell {
             focus,
             viewport: Viewport::new(video),
             catalog_ui: CatalogUiState::default(),
+            plugin_ui: plugin_ui::PluginUiState::default(),
             overlays: OverlayState::default(),
             text_inputs,
             chrome: WindowChromeState::new(
@@ -400,7 +386,6 @@ impl WindowShell {
                 has_saved_size,
                 initial_shell,
             ),
-            plugin_ui: plugin_runtime::PluginUiState::default(),
             shutdown: WindowShutdownCoordinator::default(),
             sleep_preventer: SleepPreventer::new(),
             _pinch_monitor: pinch_monitor,
@@ -408,7 +393,6 @@ impl WindowShell {
             root_view: None,
             _subscriptions: subscriptions,
             _events: events,
-            _plugin_events: plugin_events,
         }
     }
 
@@ -421,22 +405,15 @@ impl WindowShell {
         // Record the desktop work area before GPUI's async initial `toggleFullScreen:`, so a
         // fullscreen launch's first exit has Dock-aware bounds.
         self.record_windowed_display(window, cx);
-        if self.plugins().active_modal().is_some() {
-            self.app.mark_plugin_modal_focus_pending();
-        }
-        self.sync_plugin_modal_focus(window);
         self.sync_theme_tokens(cx);
         let init_shell = self.effective_shell_config();
         self.chrome.last_titlebar_hidden = init_shell.titlebar == TitlebarMode::Hidden;
         self.chrome.last_shell_sidebar_width = init_shell.sidebar_width;
         self.chrome.startup_synced = true;
-        self.reconcile_plugin_presets(Some(window), cx);
         self.app.rebuild_directory_rows();
         self.sync_favorite_scan_handle();
         self.open_paths_in(initial, Some(window), cx);
-        self.sync_view_timer(cx);
         self.sync_window_and_viewport(window, cx);
-        self.start_plugin_update_schedule(cx);
     }
 
     #[inline]
@@ -452,11 +429,6 @@ impl WindowShell {
     #[inline]
     pub(in crate::ui) fn catalog(&self) -> &CatalogController {
         self.app.catalog()
-    }
-
-    #[inline]
-    pub(in crate::ui) fn plugins(&self) -> &PluginController {
-        self.app.plugins()
     }
 
     #[inline]
@@ -655,9 +627,6 @@ impl WindowShell {
     ) {
         self.sync_fullscreen(window, cx);
         self.reconcile_app_menu();
-        if self.plugins().modal().focus_pending() {
-            self.sync_plugin_modal_focus(window);
-        }
         self.chrome
             .geometry
             .set_viewport_height(f32::from(window.viewport_size().height) as f64);
@@ -729,13 +698,12 @@ pub(crate) struct IrisWindow {
 impl IrisWindow {
     pub(crate) fn new(
         session: Session,
-        plugin_host: iris_plugin_host::PluginHost,
         startup: StartupWorkbench,
         initial: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let model = cx.new(|cx| WindowShell::new(session, plugin_host, startup, window, cx));
+        let model = cx.new(|cx| WindowShell::new(session, startup, window, cx));
         let root_view = Some(cx.weak_entity());
         model.update(cx, |m, cx| {
             m.root_view = root_view;
@@ -893,9 +861,8 @@ impl Render for IrisWindow {
         let (updated_title, show_traffic_lights, traffic_lights_epoch, needs_focus_reconcile) = {
             let m = self.model.read(cx);
             let show_tl = platform::IS_MACOS && m.should_show_macos_traffic_lights();
-            let reconcile = m.chrome.pending_focus_reconcile
-                || (!m.has_host_consent() && m.plugins().modal().focus_pending())
-                || (m.has_host_consent() && m.text_inputs.is_any_focused(window));
+            let reconcile =
+                m.chrome.pending_focus_reconcile || m.text_inputs.is_any_focused(window);
             (
                 m.window_title_if_changed(&self.last_window_title),
                 show_tl,
@@ -908,7 +875,6 @@ impl Render for IrisWindow {
             window.on_next_frame(move |window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.chrome.pending_focus_reconcile = false;
-                    this.sync_plugin_modal_focus(window);
                     this.reconcile_input_focus(window, cx);
                     this.notify_ui(cx);
                 });
@@ -1134,8 +1100,6 @@ impl Render for IrisWindow {
                 d.child(palette::render_command_palette(&self.model, window, cx))
             })
             .children(dialogs::render_builtin_dialog(&self.model, window, cx))
-            .children(plugin_ui::render_plugin_modal(&self.model, window, cx))
-            .children(plugin_runtime::render_host_consent(&self.model, window, cx))
             // Layer 4: feedback (Toast / OSD / loading pill) always on top
             .children(chrome::render_top_pill(&self.model, fullscreen, t, cx))
             // Drop-target affordance & handler mounted above Layer 1.5 `.occlude()` overlay
