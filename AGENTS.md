@@ -1,75 +1,36 @@
 # Iris Agent 开发准则
 
-本文件是所有 AI Agent 在本仓库动手写代码、提 Issue 或做重构前的**必读入口约束**。详细架构、决策与测试基线见：
+本文件是本仓库（Iris 的 Linux 分支）的 AI Agent 约束入口。上游的 macOS / Windows 平台、插件系统与自动更新器已被移除，请勿重新引入。
 
-- 分层边界与模块职责：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- 产品定位、单向门与历史否决项：[docs/DECISIONS.md](docs/DECISIONS.md)
-- 插件契约与沙箱规范：[docs/PLUGINS.md](docs/PLUGINS.md)
-- 测试策略与平台验证记录：[docs/TESTING.md](docs/TESTING.md)
+## 1. 防过度重构与防过度抽象
 
----
+除非用户明确要求，不要发起独立的“纯架构美化”重构。重构应严格按 Just-in-Time（按需触发）原则，仅在修复真实缺陷或落地具体功能撞到结构墙时就地小步进行。
 
-## 1. 防过度重构与防过度抽象铁律（动笔前必读）
+1. **不为假想的未来抽象**
+   - 禁止为假想的未来扩展新增 Trait；接口按实际成本审查。
+   - 只有一个下游 crate 消费时，不要提前上提公共库或拆分新 crate。
+   - 宁可保留两处清晰的小重复，也不要提前发明一层脆弱抽象。
+2. **优先做减法**：高价值重构的标志是概念更少、状态同步点更少、净代码行下降。
+3. **性能优化先测量**：没有 profiler 热点或真实卡顿复现前，维持简单直观的同步 / 单根模型。
+4. **先验收再叠加**：高风险用户流程未验收前，不要继续往上堆改动。
 
-除非用户明确要求，否则**不要发起独立的“纯架构美化”重构**。重构应严格按 **Just-in-Time（按需触发）** 原则，仅在修复真实缺陷或落地具体功能撞到结构墙时就地小步进行。
+## 2. 架构与安全红线
 
-1. **不为假想的未来抽象（Rule of Three / 真实第二消费者）**
-   - **禁止为假想的未来扩展新增 Trait**（历史反例：已拆除的仅由 `WindowShell` 实现的 `TextFieldHost`、`MediaBackend` 假想接口）。
-   - 服务于当前能力边界或测试替身的接口按实际成本审查，不因只有一个生产实现就机械拆除。现存正例：`PlaybackView` 只向 UI 开放非阻塞的缓存读取；`SessionPort` 让无头单测用内存替身代替 mpv；`HostCallbacks` 让 Wasm 导入层不依赖 actor 内部。
-   - 只有一个下游 crate 消费时，**禁止提前上提公共库或拆分新 Crate**（历史反例：`iris-base` 中曾滞留且仅由宿主消费的 `wire`/`ws_tcp`、以及提前拆 crate 提案）。
-   - 宁可保留 2 处清晰可读的小重复，也不要为“以后可能复用”提前发明一层脆弱抽象。
-
-2. **重构优先做“减法”，审慎做“加法”**
-   - 高价值重构的直观标志是**概念更少、状态同步点更少、净代码行下降**（如拆除 `DirtyRegions` 与 5 个冗余区域包装实体、合并重复端口 `PlaybackSessionPort`）。
-   - 凡提议“新增一层 Manager / Coordinator / Adapter / Port Trait 来解耦或为未来扩展预留”的方案，默认按**负资产**审视；没有当前已存在的具体故障或真实复用方，不予引入。
-
-3. **性能与并发优化必须“先测量，后重构”**
-   - 在没有 profiler 热点数据、基准回归或真实用户卡顿复现前，一律维持简单直观的同步或单根模型（例如 GPUI 单根重绘；不提前把低频边角路径改写成复杂异步状态机）。
-
-4. **静态门禁只守架构红线，不写审美洁癖**
-   - [scripts/check-project.py](scripts/check-project.py) 与各 crate 的 `clippy.toml` 只应拦截**越层依赖、模块循环、安全边界、线程登记、确定性构建**等硬不变量。
-   - crate 间分层是硬红线（见第 2 节）。crate 内顶层模块默认零环；确有理由的局部环，可以在评审后登记到 `KNOWN_MODULE_CYCLE_EDGES` 并写明原因。登记的是该强连通分量内的全部环边，不止一条，并要同步改 `scripts/test_package.py` 里对应的零环断言。不得自动登记，也不得为了过门禁而新造单实现接口。
-   - 不要把过严的行数切分、命名偏好或微观结构洁癖写成硬阻断——否则会倒逼出无意义的碎片文件和透传薄壳。
-
-5. **每个改动先答两问；独立结构提案再过“三问”**
-   - 开工前：**哪个用户问题或具体风险要求现在改？**
-   - 完成前：**哪个证据证明该流程现在可用？**（测试、实机记录或 CI 链接；没验证的部分写明未验证。）
-   - 普通 bug 修复说明问题、改法和验证即可。开重构 Issue 或动手做独立结构调整前，还要过“三问”：
-     - **现在坏了什么？**（是否对应真实 Bug、数据安全、安全漏洞或具体功能阻塞，而非“看着不够优雅”？）
-     - **能删掉什么概念？**（如果是“加一层”而非“删一层”，必须给出不可替代的理由。）
-     - **推迟 3 个月不做会怎样？**（如果 3 个月后修改成本相同，现在就不要动，优先交付用户可感知的功能与修复。）
-
-6. **先验收再叠加，按条件关闭**
-   - 某个用户流程有高风险改动还没验收时，先验收，再继续往这个流程上叠加改动。
-   - 跟踪 Issue 只按它自己写明的关闭条件关闭；要改条件，先在 Issue 里写明，并同步相关文档。
-   - AI 评审以正确性、安全和数据完整性为主。结构类意见要写出具体的故障机制才开 Issue；没有当前影响的审美建议不归档。
-
----
-
-## 2. 不可逾越的架构与安全红线
-
-- **严格单向依赖**：`iris` → `iris-app` → `iris-plugin-host` → `iris-core` → `iris-base`；`iris-updater` 不得依赖 `iris-core`；`iris-api` 常规依赖仅限 `serde`；`iris-app` 全目标传递依赖零 `gpui`。严禁通过 `#[allow(clippy::disallowed_*)]` 绕过 `clippy.toml` 边界。
-- **受管线程与取消传播**：全仓生产代码禁止直接调用 `std::thread::spawn` 或未登记的 `std::thread::Builder`，必须经 `iris_base::rt::{spawn_thread, spawn_thread_named}` 按 `ThreadRole` 登记并在 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 同步记录。
-- **外部输入零注入 & 统一脱敏**：任何外源输入、URL 与插件消息绝不拼接为 mpv 命令字符串；所有运行日志与结构化事件必须走 `iris-core::logging` 的单一脱敏路径。
-- **持久化 Fail-Closed 与前向兼容**：配置文件/记录读盘或解析失败时必须阻断后续覆盖写回（保留磁盘原件），严禁静默回退为空默认值并在下次保存时覆盖用户数据；文本/TSV 配置写回时保留未知键或未来扩展列。
-- **官方插件确定性同步**：修改 `crates/iris-api`、`crates/iris-plugin-sdk`、`crates/iris-plugin-guides` 或 `crates/iris-plugin-webdav` 时，必须同步运行 `scripts/build-official-plugins.py` 校验或更新 `Resources/Plugins/` 内嵌产物与摘要。
-- **实事求是验证**：不在未编译或未实测的平台上宣称“已验证”；若本机环境无法编译 GPUI（`crates/iris`）或链接 `libmpv`，最终验收一律以 GitHub Actions 的 macOS / Windows 全量 CI 为准。
-
----
+- **单向依赖**：`iris` → `iris-app` → `iris-core` → `iris-base` / `iris-mpv`；`iris-api` 常规依赖仅限 `serde`。`iris-app` 全目标传递依赖零 `gpui`。严禁用 `#[allow(clippy::disallowed_*)]` 绕过 `clippy.toml`。
+- **仅 Linux**：不要新增或恢复 macOS / Windows 专属代码、插件运行时、自动更新器。保留的插件类型是惰性空实现，不得接入运行时能力。
+- **受管线程与取消传播**：生产代码禁止直接 `std::thread::spawn`，应经 `iris_base::rt::{spawn_thread, spawn_thread_named}` 按 `ThreadRole` 登记。
+- **外部输入零注入 & 统一脱敏**：外源输入、URL 绝不拼接为 mpv 命令字符串；日志必须走 `iris-core::logging` 的单一脱敏路径。
+- **持久化 Fail-Closed**：配置 / 记录读盘或解析失败时必须阻断后续覆盖写回，保留磁盘原件，严禁静默回退并覆盖用户数据；文本 / TSV 写回保留未知键。
+- **视频核心勿动**：EGL/GL 离屏渲染位于 `crates/iris/src/video/linux.rs`，修改前先在 Wayland 实机验证。
+- **实事求是验证**：不在未编译或未实测的平台上宣称“已验证”。
 
 ## 3. 提交前最小验证清单
 
 ```bash
-# 1. 仓库边界、依赖图、线程登记与策略门禁
-python3 -B scripts/check-project.py
-
-# 2. 格式检查
 cargo fmt --all -- --check
-
-# 3. 单元测试与严格 Clippy（全平台环境直接跑 --workspace）
+cargo check --workspace --all-targets
 cargo test --locked --workspace
-cargo clippy --locked --workspace --all-targets --features iris/devtools -- -D warnings
-
-# 4. 涉及插件 API / SDK / 官方插件源码时，校验官方 Wasm 包一致性
-python3 -B scripts/build-official-plugins.py --check --output Resources/Plugins
+cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
+
+本机为 Fedora 45 / Wayland（Mango）。构建需要 `mpv-libs-devel`；首次拉依赖网络慢时可设置 `http_proxy=http://127.0.0.1:7897 https_proxy=http://127.0.0.1:7897`。

@@ -291,14 +291,6 @@ impl FeedbackState {
             .map(|msg| (msg, true, self.toast_is_error))
             .or_else(|| self.osd.clone().map(|msg| (msg, false, false)))
     }
-
-    pub(in crate::ui) fn toast(&self) -> Option<&SharedString> {
-        self.toast.as_ref()
-    }
-
-    pub(in crate::ui) fn osd(&self) -> Option<&SharedString> {
-        self.osd.as_ref()
-    }
 }
 
 /// Playback timeline repaint throttling and devtools render counter.
@@ -334,7 +326,8 @@ impl RenderThrottleState {
             .set(self.render_count.get().saturating_add(1));
     }
 
-    pub(in crate::ui) fn render_count(&self) -> u64 {
+    #[cfg(test)]
+    fn render_count(&self) -> u64 {
         self.render_count.get()
     }
 

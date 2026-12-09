@@ -345,11 +345,9 @@ impl VideoSurfaceBackend for LinuxVideoSurface {
                 let mut buf: Vec<u8> = Vec::new();
                 let mut last_size = (0i32, 0i32);
                 let mut rendered_once = false;
-                loop {
-                    match wake_rx.recv_timeout(Duration::from_millis(200)) {
-                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => break,
-                    }
+                while let Ok(()) | Err(RecvTimeoutError::Timeout) =
+                    wake_rx.recv_timeout(Duration::from_millis(200))
+                {
                     if worker_shared.stop.load(Ordering::Relaxed) {
                         break;
                     }
@@ -412,7 +410,7 @@ impl VideoSurfaceBackend for LinuxVideoSurface {
                             buf.as_mut_ptr().cast(),
                         );
                     }
-                    for px in buf.chunks_exact_mut(4) {
+                    for px in buf.as_chunks_mut::<4>().0 {
                         px[3] = 255;
                     }
                     let Some(image) = image::RgbaImage::from_raw(w as u32, h as u32, buf.clone())
@@ -464,11 +462,6 @@ impl VideoSurfaceBackend for LinuxVideoSurface {
             *current = scale;
         }
         let _ = self.wake.send(());
-    }
-
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    fn debug_force_device_reset(&self) -> bool {
-        false
     }
 }
 

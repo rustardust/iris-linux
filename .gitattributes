@@ -1,10 +1,6 @@
 * text=auto eol=lf
 *.sh text eol=lf
 *.py text eol=lf
-*.ps1 text eol=crlf
-*.iss text eol=crlf
-*.bat text eol=crlf
-*.cmd text eol=crlf
 
 *.png binary
 *.jpg binary
@@ -14,13 +10,9 @@
 *.avif binary
 *.tif binary
 *.tiff binary
-*.ico binary
-*.icns binary
 *.ttf binary
 *.otf binary
 *.woff2 binary
 *.mp4 binary
 *.mkv binary
 *.mov binary
-*.wasm binary
-*.irisplugin binary

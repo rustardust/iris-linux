@@ -539,19 +539,6 @@ impl ThemeTokens {
     }
 }
 
-#[cfg(any(debug_assertions, feature = "devtools"))]
-pub(crate) fn rgba_to_hex(c: Rgba) -> String {
-    let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let g = (c.g.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let b = (c.b.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let a = (c.a.clamp(0.0, 1.0) * 255.0).round() as u8;
-    if a == 255 {
-        format!("#{r:02X}{g:02X}{b:02X}")
-    } else {
-        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
-    }
-}
-
 fn parse_hex_packed(s: &str) -> Option<u32> {
     let hex = s.strip_prefix('#')?;
     match hex.len() {

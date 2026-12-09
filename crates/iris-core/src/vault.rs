@@ -1,6 +1,6 @@
-//! Cross-platform credential vault backed by macOS Keychain and Windows
-//! Credential Manager (fail-closed, zero plaintext disk fallback), plus a
-//! thread-safe in-memory backend for deterministic unit and integration tests.
+//! Credential vault with a thread-safe in-memory backend for deterministic unit
+//! and integration tests. No native OS credential store is wired up on Linux yet;
+//! the system backend fails closed rather than writing plaintext to disk.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -12,7 +12,7 @@ use anyhow::{Context, Result, anyhow};
 
 use crate::fs_util;
 
-/// Maximum secret payload size in bytes (strictly below Windows `CRED_MAX_CREDENTIAL_BLOB_SIZE = 2560`).
+/// Maximum secret payload size in bytes.
 pub const MAX_SECRET_BYTES: usize = 2048;
 /// Maximum stored credential keys per plugin/source scope.
 pub const MAX_SECRETS_PER_SCOPE: usize = 64;
@@ -173,186 +173,6 @@ fn windows_target_name(scope: &str, key: &str) -> Vec<u16> {
     target
 }
 
-#[cfg(target_os = "macos")]
-mod os_store {
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
-
-    const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
-    fn service_name(scope: &str) -> String {
-        format!("app.iris.player.{scope}")
-    }
-
-    pub fn set(scope: &str, key: &str, secret: &str) -> Result<(), String> {
-        set_generic_password(&service_name(scope), key, secret.as_bytes())
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn get(scope: &str, key: &str) -> Result<Option<String>, String> {
-        match get_generic_password(&service_name(scope), key) {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|e| e.to_string()),
-            Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    pub fn delete(scope: &str, key: &str) -> Result<(), String> {
-        match delete_generic_password(&service_name(scope), key) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-mod os_store {
-    use core::ffi::c_void;
-    use std::io;
-    use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
-    use windows_sys::Win32::Security::Credentials::{
-        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
-        CredDeleteW, CredFree, CredReadW, CredWriteW,
-    };
-
-    fn legacy_target(scope: &str, key: &str) -> Vec<u16> {
-        format!("app.iris.player.{scope}/{key}")
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-
-    pub fn set(scope: &str, key: &str, secret: &str) -> Result<(), String> {
-        let bytes = secret.as_bytes();
-        if bytes.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
-            return Err("secret exceeds Windows CredentialBlob size limit".into());
-        }
-        let mut target = super::windows_target_name(scope, key);
-        let mut user: Vec<u16> = key.encode_utf16().chain(std::iter::once(0)).collect();
-        let cred = CREDENTIALW {
-            Flags: 0,
-            Type: CRED_TYPE_GENERIC,
-            TargetName: target.as_mut_ptr(),
-            Comment: std::ptr::null_mut(),
-            LastWritten: Default::default(),
-            CredentialBlobSize: bytes.len() as u32,
-            CredentialBlob: bytes.as_ptr().cast_mut(),
-            Persist: CRED_PERSIST_LOCAL_MACHINE,
-            AttributeCount: 0,
-            Attributes: std::ptr::null_mut(),
-            TargetAlias: std::ptr::null_mut(),
-            UserName: user.as_mut_ptr(),
-        };
-        let ok = unsafe { CredWriteW(&cred, 0) };
-        if ok == 0 {
-            return Err(io::Error::last_os_error().to_string());
-        }
-        // New writes retire the exact legacy target, preventing a later fallback
-        // from resurrecting the previous value. Other legacy owners are untouched.
-        delete_legacy(scope, key)
-    }
-
-    fn read<T>(
-        target: &[u16],
-        inspect: impl FnOnce(&CREDENTIALW) -> T,
-    ) -> Result<Option<T>, String> {
-        let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
-        let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) };
-        if ok == 0 {
-            let error = io::Error::last_os_error();
-            return if error.raw_os_error() == Some(ERROR_NOT_FOUND as i32) {
-                Ok(None)
-            } else {
-                Err(error.to_string())
-            };
-        }
-        if credential.is_null() {
-            return Err("CredReadW returned a null credential".into());
-        }
-        let value = inspect(unsafe { &*credential });
-        unsafe { CredFree(credential as *const c_void) };
-        Ok(Some(value))
-    }
-
-    fn utf16_matches(actual: *const u16, expected: impl Iterator<Item = u16>) -> bool {
-        if actual.is_null() {
-            return false;
-        }
-        // Both expected strings include their terminator. A shorter actual
-        // string first differs at its terminator, before advancing past it.
-        for (index, unit) in expected.enumerate() {
-            if unsafe { *actual.add(index) } != unit {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn owned_legacy(cred: &CREDENTIALW, target: &[u16], key: &str) -> bool {
-        utf16_matches(cred.TargetName, target.iter().copied())
-            && utf16_matches(cred.UserName, key.encode_utf16().chain(std::iter::once(0)))
-    }
-
-    fn secret(cred: &CREDENTIALW) -> Result<String, String> {
-        let bytes = if cred.CredentialBlobSize == 0 {
-            &[][..]
-        } else if cred.CredentialBlob.is_null() {
-            return Err("CredReadW returned an invalid credential blob".into());
-        } else {
-            unsafe {
-                std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize)
-            }
-        };
-        std::str::from_utf8(bytes)
-            .map(str::to_owned)
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn get(scope: &str, key: &str) -> Result<Option<String>, String> {
-        if let Some(value) = read(&super::windows_target_name(scope, key), secret)? {
-            return value.map(Some);
-        }
-        let target = legacy_target(scope, key);
-        read(&target, |cred| {
-            owned_legacy(cred, &target, key).then(|| secret(cred))
-        })?
-        .flatten()
-        .transpose()
-    }
-
-    fn delete_target(target: &[u16]) -> Result<(), String> {
-        let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
-        if ok != 0 {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() == Some(ERROR_NOT_FOUND as i32) {
-            Ok(())
-        } else {
-            Err(error.to_string())
-        }
-    }
-
-    fn delete_legacy(scope: &str, key: &str) -> Result<(), String> {
-        let target = legacy_target(scope, key);
-        // Both stored fields must match exactly: the target verifies casing,
-        // and the username verifies the boundary between scope and key.
-        if read(&target, |cred| owned_legacy(cred, &target, key))? == Some(true) {
-            delete_target(&target)?;
-        }
-        Ok(())
-    }
-
-    pub fn delete(scope: &str, key: &str) -> Result<(), String> {
-        delete_legacy(scope, key)?;
-        delete_target(&super::windows_target_name(scope, key))
-    }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod os_store {
     pub fn set(_scope: &str, _key: &str, _secret: &str) -> Result<(), String> {
         Err("native OS credential store unavailable on this platform".into())

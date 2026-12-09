@@ -54,16 +54,10 @@ pub fn log_path() -> Option<PathBuf> {
         if let Some(dir) = std::env::var_os("IRIS_LOG_DIR").filter(|dir| !dir.is_empty()) {
             return Some(PathBuf::from(dir).join("iris.log"));
         }
-        #[cfg(target_os = "windows")]
-        let base = std::env::var_os("LOCALAPPDATA")
+        let base = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
-            .map(|p| p.join("Iris"));
-        #[cfg(target_os = "macos")]
-        let base = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|p| p.join("Library/Logs/Iris"));
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let base: Option<PathBuf> = None;
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+            .map(|p| p.join("iris"));
         base.map(|p| p.join("iris.log"))
     })
 }

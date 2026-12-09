@@ -15,9 +15,7 @@ pub(crate) struct VideoReset {
     pub(crate) restored_vid: bool,
 }
 
-/// Shared contract implemented by both the macOS (`CAOpenGLLayer`) and Windows
-/// (`D3D11` + `DirectComposition`) video surface backends so signature drift is
-/// caught at compile time on either platform.
+/// Shared contract implemented by the Linux EGL/GL video surface backend.
 pub(super) trait VideoSurfaceBackend: Sized {
     fn attach(
         window: &gpui::Window,
@@ -32,37 +30,21 @@ pub(super) trait VideoSurfaceBackend: Sized {
 
     fn set_scale(&mut self, scale: f64);
 
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    fn debug_force_device_reset(&self) -> bool;
-
-    /// Latest CPU-rendered frame, on platforms that composite video through GPUI.
-    #[cfg(target_os = "linux")]
+    /// Latest CPU-rendered frame, ready to paint through GPUI.
     fn frame_snapshot(&self) -> Option<(u64, std::sync::Arc<gpui::RenderImage>)> {
         None
     }
 
-    /// Receiver signalled after each published frame, on platforms where the UI
-    /// has to repaint the composited image itself.
-    #[cfg(target_os = "linux")]
+    /// Receiver signalled after each published frame so the UI can repaint the
+    /// composited image itself.
     fn take_frame_notifications(&self) -> Option<futures::channel::mpsc::Receiver<()>> {
         None
     }
 }
 
-#[cfg(target_os = "macos")]
-mod mac;
-#[cfg(target_os = "macos")]
-type PlatformVideoSurface = mac::MacVideoSurface;
-
-#[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
-type PlatformVideoSurface = linux::LinuxVideoSurface;
 
-#[cfg(target_os = "windows")]
-mod windows;
-#[cfg(target_os = "windows")]
-type PlatformVideoSurface = windows::WinVideoSurface;
+type PlatformVideoSurface = linux::LinuxVideoSurface;
 
 struct SurfaceAdapter<B: VideoSurfaceBackend>(B);
 
@@ -75,17 +57,10 @@ impl<B: VideoSurfaceBackend> SurfaceAdapter<B> {
         self.0.set_scale(scale);
     }
 
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    fn debug_force_device_reset(&self) -> bool {
-        self.0.debug_force_device_reset()
-    }
-
-    #[cfg(target_os = "linux")]
     fn frame_snapshot(&self) -> Option<(u64, std::sync::Arc<gpui::RenderImage>)> {
         self.0.frame_snapshot()
     }
 
-    #[cfg(target_os = "linux")]
     fn take_frame_notifications(&self) -> Option<futures::channel::mpsc::Receiver<()>> {
         self.0.take_frame_notifications()
     }
@@ -102,19 +77,12 @@ impl VideoSurface {
         self.0.set_scale(scale);
     }
 
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    pub(crate) fn debug_force_device_reset(&self) -> bool {
-        self.0.debug_force_device_reset()
-    }
-
     /// Latest CPU-rendered video/photo frame, ready to paint through GPUI.
-    #[cfg(target_os = "linux")]
     pub(crate) fn frame_snapshot(&self) -> Option<(u64, std::sync::Arc<gpui::RenderImage>)> {
         self.0.frame_snapshot()
     }
 
     /// Receiver signalled after each published frame.
-    #[cfg(target_os = "linux")]
     pub(crate) fn take_frame_notifications(&self) -> Option<futures::channel::mpsc::Receiver<()>> {
         self.0.take_frame_notifications()
     }
@@ -170,11 +138,6 @@ mod tests {
             self.scale = scale;
             self.request_redraw();
         }
-
-        #[cfg(any(debug_assertions, feature = "devtools"))]
-        fn debug_force_device_reset(&self) -> bool {
-            true
-        }
     }
 
     #[test]
@@ -185,7 +148,5 @@ mod tests {
         assert_eq!(surface.0.frame.get(), [10.0, 20.0, 1280.0, 720.0]);
         assert_eq!(surface.0.scale, 1.75);
         assert_eq!(surface.0.redraws.get(), 2);
-        #[cfg(any(debug_assertions, feature = "devtools"))]
-        assert!(surface.debug_force_device_reset());
     }
 }

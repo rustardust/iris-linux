@@ -24,6 +24,9 @@ use crate::platform;
 use crate::theme::{FLOAT_GAP, ThemeFonts, ThemeTokens};
 use crate::video::VideoSurface;
 
+#[cfg(target_os = "linux")]
+pub(super) type VideoFrameCell = Rc<RefCell<Option<(u64, std::sync::Arc<gpui::RenderImage>)>>>;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) struct VideoRect(pub(super) [f64; 4]);
 
@@ -154,7 +157,7 @@ pub(in crate::ui) fn build_viewport_key_context_with_sidebar_nav(
 pub(in crate::ui) struct Viewport {
     pub(super) video: Rc<RefCell<Option<VideoSurface>>>,
     #[cfg(target_os = "linux")]
-    pub(super) video_frame: Rc<RefCell<Option<(u64, std::sync::Arc<gpui::RenderImage>)>>>,
+    pub(super) video_frame: VideoFrameCell,
     pub(super) rect: Rc<Cell<Option<VideoRect>>>,
     pub(super) window_size: Rc<Cell<Option<[f64; 2]>>>,
     pub(super) scale: Rc<Cell<Option<f64>>>,

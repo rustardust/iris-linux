@@ -23,7 +23,6 @@ use super::super::state::GeneralView;
 use super::super::strings::settings as s_str;
 use super::super::views::model_listener;
 use super::backup::render_backup_section;
-use super::file_associations::render_file_associations_section;
 use crate::platform::{IS_MACOS, reveal_in_file_manager_label};
 use crate::theme::{ThemeFonts, ThemeTokens};
 
@@ -40,10 +39,6 @@ impl WindowShell {
         self.text_inputs.active_form_key = None;
         self.focus.focus(window);
         self.overlays.reset_settings_scroll();
-        if view == GeneralView::Basic {
-            self.overlays.file_association_status =
-                Some(crate::platform::file_association_status());
-        }
         self.notify_ui(cx);
     }
 }
@@ -334,13 +329,6 @@ pub(super) fn settings_general(
                 s.remember_window_size,
                 loc,
                 t,
-            ))
-            .child(render_file_associations_section(
-                model,
-                m.overlays.file_association_status.as_ref(),
-                loc,
-                t,
-                cx,
             ))
             .into_any_element(),
         GeneralView::DataBackup => vstack(14.)

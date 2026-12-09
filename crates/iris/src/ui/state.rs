@@ -14,7 +14,6 @@ use iris_core::store::ColorLabel;
 use super::chrome::DirectoryPopup;
 use super::context_menu::ContextMenu;
 use super::kit::text_buffer::TextInputBuffers;
-use crate::platform::FileAssociationStatus;
 
 /// Centralized form-field keys for Settings text inputs (`TextInputBuffers::form_fields`).
 pub(in crate::ui) mod settings_keys {
@@ -285,7 +284,6 @@ pub(super) struct OverlayState {
     pub(super) recording_shortcut: Option<(String, String)>,
     pub(super) shortcut_conflict: Option<ShortcutConflictInfo>,
     pub(super) pending_confirm: Option<(String, Instant)>,
-    pub(super) file_association_status: Option<FileAssociationStatus>,
     pub(super) backup_include_bookmarks: bool,
 }
 
@@ -320,7 +318,6 @@ impl Default for OverlayState {
             recording_shortcut: None,
             shortcut_conflict: None,
             pending_confirm: None,
-            file_association_status: None,
             backup_include_bookmarks: false,
         }
     }
@@ -467,7 +464,6 @@ impl OverlayState {
         self.dialog = None;
         self.dialog_error = None;
         self.pending_confirm = None;
-        self.file_association_status = None;
     }
 
     pub(super) fn open_settings(&mut self, tab: Option<SettingsTab>) {
@@ -475,7 +471,6 @@ impl OverlayState {
         if let Some(t) = tab {
             self.settings_tab = t;
         }
-        self.file_association_status = Some(crate::platform::file_association_status());
         self.settings_open = true;
     }
 
@@ -693,11 +688,6 @@ pub(in crate::ui) struct ThumbCache {
 }
 
 impl ThumbCache {
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    pub(super) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
     pub(super) fn get(&self, path: &Path) -> Option<Arc<RenderImage>> {
         self.entries.get(path).map(|(_, img)| img.clone())
     }

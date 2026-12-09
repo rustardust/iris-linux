@@ -239,14 +239,6 @@ impl WindowShell {
         false
     }
 
-    pub(in crate::ui) fn evict_plugin_inline_svgs(
-        &mut self,
-        _plugin_id: &str,
-        _window: Option<&mut Window>,
-        _cx: &mut Context<Self>,
-    ) {
-    }
-
     pub(in crate::ui) fn plugin_source_icon(&self, _plugin_id: &str, _source_id: &str) -> Icon {
         Icon::Puzzle
     }

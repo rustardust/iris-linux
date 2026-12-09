@@ -163,74 +163,8 @@ pub fn is_slow_network_path(path: &Path) -> bool {
         };
         #[cfg(not(unix))]
         let unc = is_unc_str(&path.to_string_lossy());
-        #[cfg(target_os = "macos")]
-        let unc = unc || (path.is_absolute() && macos_network_mount(path));
         unc
     }
-}
-
-#[cfg(target_os = "macos")]
-fn macos_network_mount(path: &Path) -> bool {
-    use std::ffi::{CStr, OsStr};
-    use std::mem::{MaybeUninit, size_of};
-    use std::os::unix::ffi::OsStrExt;
-    use std::sync::{Mutex, PoisonError};
-    use std::time::{Duration, Instant};
-
-    const CACHE_TTL: Duration = Duration::from_secs(2);
-
-    struct MountTableCache {
-        refreshed_at: Instant,
-        has_network: bool,
-        /// `(mount_point, is_network)` sorted by descending byte length so first prefix match wins.
-        mounts: Vec<(PathBuf, bool)>,
-    }
-
-    static MOUNT_CACHE: Mutex<Option<MountTableCache>> = Mutex::new(None);
-
-    let now = Instant::now();
-    let mut guard = MOUNT_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    let stale = guard
-        .as_ref()
-        .is_none_or(|c| now.saturating_duration_since(c.refreshed_at) >= CACHE_TTL);
-    if stale {
-        // Use the cached mount table without waiting for a network volume to respond.
-        let mut mounts = Vec::new();
-        let mut has_network = false;
-        let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
-        if count > 0
-            && let Ok(bytes) = i32::try_from(count as usize * size_of::<libc::statfs>())
-        {
-            let mut raw: Vec<MaybeUninit<libc::statfs>> = Vec::with_capacity(count as usize);
-            let filled =
-                unsafe { libc::getfsstat(raw.as_mut_ptr().cast(), bytes, libc::MNT_NOWAIT) };
-            let n = filled.min(count).max(0) as usize;
-            mounts.reserve(n);
-            for i in 0..n {
-                let mount = unsafe { &*raw.as_ptr().add(i).cast::<libc::statfs>() };
-                let name = unsafe { CStr::from_ptr(mount.f_mntonname.as_ptr()) }.to_bytes();
-                let is_net = mount.f_flags & libc::MNT_LOCAL as u32 == 0;
-                has_network |= is_net;
-                mounts.push((PathBuf::from(OsStr::from_bytes(name)), is_net));
-            }
-            mounts.sort_unstable_by_key(|a| std::cmp::Reverse(a.0.as_os_str().len()));
-        }
-        *guard = Some(MountTableCache {
-            refreshed_at: now,
-            has_network,
-            mounts,
-        });
-    }
-    let cache = guard.as_ref().expect("populated above");
-    if !cache.has_network {
-        return false;
-    }
-    for (mount, is_net) in &cache.mounts {
-        if path.starts_with(mount) {
-            return *is_net;
-        }
-    }
-    false
 }
 
 #[cfg(not(windows))]

@@ -431,12 +431,13 @@ impl CatalogController {
         };
         let mut rows = Vec::with_capacity(est_cap + 2);
         let mut items = Vec::with_capacity(est_cap);
-        if trimmed.is_empty() && self.filter == MediaFilter::All {
-            if let Some(parent) = self.local_dir.folder().and_then(Path::parent) {
-                rows.push(DirRow::Up {
-                    parent_local: Some(parent.to_path_buf()),
-                });
-            }
+        if trimmed.is_empty()
+            && self.filter == MediaFilter::All
+            && let Some(parent) = self.local_dir.folder().and_then(Path::parent)
+        {
+            rows.push(DirRow::Up {
+                parent_local: Some(parent.to_path_buf()),
+            });
         }
 
         let store = &self.store;

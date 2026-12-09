@@ -3,10 +3,7 @@
 
 pub(in crate::ui) mod backup;
 pub(in crate::ui) mod media;
-mod system;
 pub(in crate::ui) mod workspace;
-
-pub(in crate::ui) use system::*;
 
 use iris_core::locale::{AppLocale, UiLocale};
 use iris_core::settings::{

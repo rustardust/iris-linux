@@ -1,31 +1,15 @@
-//! Best-effort OS desktop proxy configuration discovery (macOS `scutil`, Windows
-//! `Internet Settings` registry, Linux KDE `kioslaverc`) cached with a 15s TTL.
+//! Best-effort OS desktop proxy configuration discovery (KDE `kioslaverc`)
+//! cached with a 15s TTL.
 
 use super::{OsProxySnapshot, parse_proxy_endpoint};
 
 pub(super) fn probe_os_system_proxy() -> OsProxySnapshot {
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(snap) = probe_macos_scutil() {
-            return snap;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(snap) = probe_windows_registry() {
-            return snap;
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if let Some(snap) = probe_linux_kioslaverc() {
-            return snap;
-        }
+    if let Some(snap) = probe_linux_kioslaverc() {
+        return snap;
     }
     OsProxySnapshot::default()
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn format_host_port_proxy(scheme: &str, host: &str, port: &str) -> String {
     let h = host.trim();
     let p = port.trim();
@@ -73,81 +57,6 @@ pub(super) fn parse_macos_scutil_output(text: &str) -> OsProxySnapshot {
         socks: build("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5"),
         no_proxy: exceptions.join(","),
     }
-}
-
-#[cfg(target_os = "macos")]
-fn probe_macos_scutil() -> Option<OsProxySnapshot> {
-    let out = std::process::Command::new("/usr/sbin/scutil")
-        .arg("--proxy")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
-    Some(parse_macos_scutil_output(&text))
-}
-
-#[cfg(target_os = "windows")]
-fn probe_windows_registry() -> Option<OsProxySnapshot> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("reg.exe")
-        .args([
-            "query",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut enabled = false;
-    let mut server = String::new();
-    let mut bypass = String::new();
-    for line in text.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 3 {
-            match parts[0] {
-                "ProxyEnable" => enabled = parts[2] == "0x1" || parts[2] == "1",
-                "ProxyServer" => server = parts[2..].join(" "),
-                "ProxyOverride" => bypass = parts[2..].join(" "),
-                _ => {}
-            }
-        }
-    }
-    if !enabled || server.is_empty() {
-        return None;
-    }
-    let mut snap = OsProxySnapshot {
-        no_proxy: bypass,
-        ..OsProxySnapshot::default()
-    };
-    if server.contains('=') {
-        for item in server.split(';') {
-            if let Some((k, v)) = item.split_once('=') {
-                match k.trim().to_ascii_lowercase().as_str() {
-                    "https" => snap.https = parse_proxy_endpoint(v),
-                    "http" => snap.http = parse_proxy_endpoint(v),
-                    "socks" | "socks5" => {
-                        let raw = if v.contains("://") {
-                            v.to_owned()
-                        } else {
-                            format!("socks5://{v}")
-                        };
-                        snap.socks = parse_proxy_endpoint(&raw);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    } else if let Some(ep) = parse_proxy_endpoint(&server) {
-        snap.https = Some(ep.clone());
-        snap.http = Some(ep);
-    }
-    Some(snap)
 }
 
 #[cfg(target_os = "linux")]

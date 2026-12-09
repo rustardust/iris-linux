@@ -2,6 +2,12 @@
 
 All notable changes to Iris are documented in this file.
 
+> **Linux fork note:** This repository is a Linux-only fork based on upstream v0.0.24. The plugin system
+> (Wasm host, SDK, official plugins, registry and plugin UI), the auto-updater, macOS / Windows platform
+> integrations, and the CI / release / compliance tooling have been removed. Playback, photo viewing,
+> local library, presets, themes and shortcuts remain. Entries below describe upstream history and may
+> reference features that no longer exist in this fork.
+
 > **Release note:** Version **v0.0.11** consolidates the continuous `v0.0.8`–`v0.0.11` development milestones (skipping intermediate `v0.0.8`–`v0.0.10` release tags).
 
 ---

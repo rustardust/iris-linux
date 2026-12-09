@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# Control-plane and vector-overlay plugin protocol for Iris.
+# Control-plane and vector-overlay protocol for Iris.
 # Strictly headless: no GPUI, no libmpv, and no pixel-data APIs.
 
 [dependencies]

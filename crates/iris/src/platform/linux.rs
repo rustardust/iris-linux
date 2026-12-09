@@ -146,18 +146,3 @@ pub(crate) fn sync_fullscreen_shell(_window: &Window, _fullscreen: bool, _always
 pub(crate) fn titlebar_double_click(window: &Window) {
     window.zoom_window();
 }
-
-#[cfg(any(debug_assertions, feature = "devtools"))]
-pub(crate) fn synth_mouse(
-    _window: &Window,
-    _click: bool,
-    _x: f64,
-    _y: f64,
-) -> Option<Box<dyn FnOnce()>> {
-    None
-}
-
-#[cfg(any(debug_assertions, feature = "devtools"))]
-pub(crate) fn snapshot_window(_window: &Window, _path: &std::path::Path) -> anyhow::Result<()> {
-    anyhow::bail!("window snapshots are not implemented on Linux yet")
-}

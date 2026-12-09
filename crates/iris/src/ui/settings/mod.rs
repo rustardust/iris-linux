@@ -3,7 +3,6 @@
 
 mod appearance;
 mod backup;
-mod file_associations;
 mod general;
 mod playback;
 mod presets;
@@ -322,10 +321,6 @@ impl WindowShell {
         self.overlays.settings_tab_kb_focused = kb_focused;
         self.overlays.reset_settings_scroll();
         self.focus.focus(window);
-        if tab == SettingsTab::General {
-            self.overlays.file_association_status =
-                Some(crate::platform::file_association_status());
-        }
         match sub_view {
             Some(SettingsSubView::General(view)) => self.overlays.general_view = view,
             Some(SettingsSubView::Appearance(view)) => self.overlays.appearance_view = view,
@@ -356,10 +351,6 @@ impl WindowShell {
         self.overlays.reset_settings_scroll();
         if let Some(w) = window {
             self.focus.focus(w);
-        }
-        if tab == SettingsTab::General {
-            self.overlays.file_association_status =
-                Some(crate::platform::file_association_status());
         }
         self.notify_ui(cx);
     }

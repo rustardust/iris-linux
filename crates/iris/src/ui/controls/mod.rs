@@ -16,21 +16,18 @@ use gpui::{
 use iris_core::library::Kind;
 use iris_core::settings::ResolvedChromeStyle;
 
-pub(in crate::ui) use dock::{DockOverflowControl, DockSlotOccupancy, DockVisibility};
-#[cfg(test)]
-pub(in crate::ui) use dock::{DockToken, collapse_dock_tokens};
-pub(in crate::ui) use fields::MAX_VISIBLE_TOOLBAR_BUTTONS;
-#[cfg(test)]
-pub(in crate::ui) use fields::visible_toolbar_count;
-#[cfg(any(debug_assertions, feature = "devtools"))]
-pub(in crate::ui) use fields::visible_toolbar_count_for_width;
-
 use super::WindowShell;
 use super::actions::ToggleMute;
 use super::kit::{icon_button, separator, tip};
 use super::views::model_listener;
 use crate::assets::Icon;
 use crate::theme::{ThemeFonts, ThemeTokens};
+pub(in crate::ui) use dock::{DockOverflowControl, DockSlotOccupancy, DockVisibility};
+#[cfg(test)]
+pub(in crate::ui) use dock::{DockToken, collapse_dock_tokens};
+pub(in crate::ui) use fields::MAX_VISIBLE_TOOLBAR_BUTTONS;
+#[cfg(test)]
+pub(in crate::ui) use fields::visible_toolbar_count;
 
 pub(in crate::ui) const FLOATING_DOCK_MAX_W: f32 = 760.;
 
@@ -94,11 +91,6 @@ impl WindowShell {
     /// Dock is hidden when no media is loaded (empty state) OR `DockMode::Hidden` is active.
     pub(in crate::ui) fn dock_is_visible(&self) -> bool {
         self.shell_presentation().dock_visible
-    }
-
-    /// Floating / bottom-hover dock overlay is active during fullscreen or `FloatingAutoHide` / `BottomHover`.
-    pub(in crate::ui) fn floating_dock_active(&self) -> bool {
-        self.shell_presentation().dock_floating
     }
 
     pub(in crate::ui) fn effective_dock_height(&self, t: ThemeTokens) -> f32 {

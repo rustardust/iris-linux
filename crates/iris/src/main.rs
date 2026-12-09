@@ -1,12 +1,5 @@
 //! Iris — mpv-based photo/video player.
-#![cfg_attr(
-    all(target_os = "windows", not(debug_assertions)),
-    windows_subsystem = "windows"
-)]
-
 mod assets;
-mod debug;
-mod instance;
 mod platform;
 mod theme;
 mod ui;
@@ -96,13 +89,11 @@ fn parse_args(
 }
 
 fn print_cli_line(line: std::fmt::Arguments<'_>) -> ExitCode {
-    attach_parent_console(false);
     let mut out = io::stdout().lock();
     match writeln!(out, "{line}").and_then(|()| out.flush()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
-            attach_parent_console(true);
             let _ = writeln!(io::stderr(), "Iris: {e}");
             ExitCode::FAILURE
         }
@@ -118,54 +109,13 @@ fn main() -> ExitCode {
             return print_cli_line(format_args!("Iris {}", env!("CARGO_PKG_VERSION")));
         }
         Err(message) => {
-            attach_parent_console(true);
             let _ = writeln!(io::stderr(), "Iris: {message}");
             return ExitCode::FAILURE;
         }
     };
 
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::System::LibraryLoader::{
-            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories,
-        };
-        // SAFETY: The flag uses the application, System32 and registered user directories.
-        if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) } == 0 {
-            let error = std::io::Error::last_os_error();
-            attach_parent_console(true);
-            let prefix = cli_locale.pick(
-                "初始化 DLL 搜索路径失败",
-                "Failed to initialize DLL search path",
-            );
-            let _ = writeln!(io::stderr(), "Iris: {prefix}: {error}");
-            return ExitCode::FAILURE;
-        }
-    }
     run(initial, cli_locale)
 }
-
-#[cfg(target_os = "windows")]
-fn attach_parent_console(stderr: bool) {
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::Console::{
-        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
-    };
-
-    // SAFETY: This only queries the current process and attaches to its parent's console.
-    unsafe {
-        let handle = GetStdHandle(if stderr {
-            STD_ERROR_HANDLE
-        } else {
-            STD_OUTPUT_HANDLE
-        });
-        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-            AttachConsole(ATTACH_PARENT_PROCESS);
-        }
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn attach_parent_console(_: bool) {}
 
 fn centered_on_display(
     desired_size: Size<Pixels>,
@@ -246,30 +196,6 @@ fn resolve_window_placement<Id: Copy>(
 }
 
 fn run(initial: Vec<PathBuf>, _cli_locale: UiLocale) -> ExitCode {
-    // This variable makes GPUI draw into an opaque swap chain, which hides
-    // the video layer underneath (docs/ARCHITECTURE.md).
-    #[cfg(target_os = "windows")]
-    // SAFETY: first thing in main, before any other thread exists.
-    unsafe {
-        std::env::remove_var("GPUI_DISABLE_DIRECT_COMPOSITION")
-    };
-    #[cfg(target_os = "windows")]
-    let (_instance, mut instance_rx) = {
-        let (tx, rx) = futures::channel::mpsc::channel::<instance::OpenRequest>(0);
-        match instance::claim(&initial, tx) {
-            instance::Claim::Primary(guard) => (guard, rx),
-            instance::Claim::Forwarded => return ExitCode::SUCCESS,
-            instance::Claim::Rejected => {
-                attach_parent_console(true);
-                let msg = _cli_locale.pick(
-                    "无法将打开请求交给正在运行的实例",
-                    "Failed to forward open request to running instance",
-                );
-                let _ = writeln!(io::stderr(), "Iris: {msg}");
-                return ExitCode::FAILURE;
-            }
-        }
-    };
     logging::init();
     // Native file URLs delivered by the application backend (e.g. Finder).
     let (open_tx, mut open_rx) = futures::channel::mpsc::unbounded::<Vec<PathBuf>>();
@@ -383,21 +309,6 @@ fn run(initial: Vec<PathBuf>, _cli_locale: UiLocale) -> ExitCode {
                 let opened = window.update(cx, |this, window, cx| {
                     window.activate_window();
                     this.open_paths(paths, window, cx);
-                });
-                if opened.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        #[cfg(target_os = "windows")]
-        cx.spawn(async move |cx| {
-            while let Some(request) = instance_rx.next().await {
-                let opened = window.update(cx, |this, window, cx| {
-                    if request.ack.send(()).is_ok() {
-                        window.activate_window();
-                        this.open_paths(request.paths, window, cx);
-                    }
                 });
                 if opened.is_err() {
                     break;

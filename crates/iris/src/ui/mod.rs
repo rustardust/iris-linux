@@ -25,8 +25,6 @@ mod chrome;
 mod compat;
 mod context_menu;
 mod controls;
-#[cfg(any(debug_assertions, feature = "devtools"))]
-mod debug_cmd;
 mod dialogs;
 mod events;
 mod info;
@@ -330,42 +328,6 @@ impl WindowShell {
             .detach();
             bridge
         });
-
-        #[cfg(any(debug_assertions, feature = "devtools"))]
-        if let Some(mut control) = crate::debug::control_channel() {
-            cx.spawn_in(window, async move |this, cx| {
-                while let Some(line) = control.next().await {
-                    if let Some(arg) = line.strip_prefix("key ") {
-                        let arg = arg.trim().to_string();
-                        let _ = cx.update(|window, cx| match gpui::Keystroke::parse(&arg) {
-                            Ok(k) => {
-                                let handled = window.dispatch_keystroke(k, cx);
-                                eprintln!("[iris/control] key {arg} handled={handled}");
-                            }
-                            Err(e) => eprintln!("[iris/control] bad keystroke {arg}: {e:?}"),
-                        });
-                        continue;
-                    }
-                    if let Some((c, x, y)) = debug_cmd::parse_mouse_command(&line) {
-                        let send = cx.update(|window, _| {
-                            platform::synth_mouse(window, c == "click", x as f64, y as f64)
-                        });
-                        if let Ok(Some(send)) = send {
-                            send();
-                            eprintln!("[iris/control] {c} {x} {y}");
-                        }
-                        continue;
-                    }
-                    if this
-                        .update_in(cx, |this, window, cx| this.debug_command(&line, window, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
 
         let initial_scale = window.scale_factor() as f64;
         let window_handle = window.window_handle();

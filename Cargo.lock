@@ -2862,7 +2862,6 @@ name = "iris"
 version = "0.0.24"
 dependencies = [
  "anyhow",
- "cocoa 0.26.0",
  "futures",
  "gpui",
  "image",
@@ -2871,14 +2870,10 @@ dependencies = [
  "iris-base",
  "iris-core",
  "iris-mpv",
- "libc",
  "log",
- "objc",
  "raw-window-handle",
  "unicode-segmentation",
  "url",
- "windows 0.61.3",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2938,11 +2933,9 @@ dependencies = [
  "mio",
  "percent-encoding",
  "ring",
- "security-framework",
  "serde",
  "serde_json",
  "url",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

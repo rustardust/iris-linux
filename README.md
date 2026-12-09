@@ -1,261 +1,95 @@
 <div align="center">
 
-# Iris
+# Iris (Linux fork)
 
-**A fast, cross-platform photo, video and audio player built on mpv.**
-
-[![Checks](https://github.com/Alpenl/iris/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Alpenl/iris/actions/workflows/check.yml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Rust 1.100](https://img.shields.io/badge/rust-1.100-orange.svg)](rust-toolchain.toml)
-![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)
+**A fast photo, video and audio player built on mpv.**
 
 **English** · [简体中文](README.zh-CN.md)
 
 </div>
 
-Iris is a desktop media player for macOS and Windows. Playback is handled by [libmpv](https://mpv.io), the UI is written in Rust with [GPUI](https://www.gpui.rs), and decoding and color management stay in a native video layer. A sandboxed WebAssembly plugin system adds remote storage, UI customization and viewport overlays without touching the core.
+Iris is a media player built on [libmpv](https://mpv.io) with a Rust UI written using [GPUI](https://www.gpui.rs). Decoding and colour management stay in a native video layer.
 
-> [!WARNING]
-> Iris is in early development (**v0.0.24** — see [CHANGELOG.md](CHANGELOG.md)). Expect breaking changes. No signed or notarized release builds are published yet.
+This repository is a **Linux fork** of Iris, developed and tested on **Fedora 45 / Wayland (Mango, wlroots) / Intel Iris Xe**. It keeps local playback and browsing only: the upstream plugin system, auto-updater and macOS / Windows integrations have been removed.
 
-## Table of contents
-
-- [Features](#features)
-- [Platform support](#platform-support)
-- [Building from source](#building-from-source)
-- [Usage](#usage)
-- [Plugins](#plugins)
-- [Data and privacy](#data-and-privacy)
-- [Project layout](#project-layout)
-- [Documentation](#documentation)
-- [Contributing](#contributing)
-- [License](#license)
+> **Status: in development (based on upstream v0.0.24).** Playback, photo viewing, sidebar, presets, themes and keyboard shortcuts work on the Linux test machine; long-running stability has not been fully validated yet.
 
 ## Features
 
-### Playback
+- **Video / audio playback**: libmpv hardware decoding (VA-API, software fallback), precise and coarse seeking, frame stepping, A-B loop, chapters and time markers, playback speed, volume, subtitle and track selection, audio EQ, HDR / colour-space info, screenshots, and sleep prevention.
+- **Photo viewing**: embedded ICC wide gamut, EXIF, HEIC orientation, cursor-anchored zoom, panning, 1:1, slideshow and a thumbnail strip.
+- **Local library**: folder browsing, sorting and filtering, favourites, recent items, resume positions, a persistent play queue, `.m3u/.m3u8` import/export, and location bookmarks.
+- **Interface**: resizable three-view sidebar (Catalog / Sources / Queue), declarative toolbar layout, Theme v2 themes, bilingual UI, workspace presets, recordable shortcuts, command palette and Chinese / pinyin search.
+- **Local time markers**: markers, ratings and colour labels are written directly to the local annotation store.
 
-- Hardware decoding through libmpv (VideoToolbox on macOS, D3D11VA on Windows), with a software fallback and configurable deinterlacing (`Auto / On / Off`).
-- Precise and coarse seeking, jump-to-time (`MM:SS` / `HH:MM:SS`), frame stepping, chapters (MKV/MP4), A-B loop, 0.25×–4.00× speed and end-of-file policies.
-- Pro subtitle styling (custom font, outline, shadow, background opacity, ASS override mode), audio channel downmix (`Auto / Stereo / Mono`), static `lavfi` audio EQ presets, 5 one-click video EQ profiles, and read-only HDR/color-space inspection in Media Info.
-- Resume position for local and remote media alike, keyed by a single `MediaUri`, with per-item progress reset/removal and safe missing-local-file pruning (never touching slow SMB/UNC shares).
-- Network streams with buffered-range display, live mode, and quality and mirror switching.
-- Aspect ratio and crop-to-fill, temporary rotation and mirroring, and a picture equalizer (brightness, contrast, saturation, gamma).
-- Live audio output device switching, frame screenshots and sleep prevention during playback.
-- Integration with macOS Now Playing and Windows System Media Transport Controls.
+## Removed from upstream
 
-### Photos
+- **Wasm plugin system**: `iris-plugin-host`, `iris-plugin-sdk`, official plug-ins (WebDAV / composition guides), the plugin registry, install / consent / diagnostics UI and example plugins.
+- **Auto-updater**: `iris-updater` and the signed-manifest update flow.
+- **macOS / Windows specifics**: VideoToolbox / D3D11VA, system media controls, single-instance IPC, registry and installer code, and platform media-fixture scripts.
+- **CI, release and compliance tooling**: `scripts/release/`, Windows installer and signing scripts, and plugin test / packaging scripts.
 
-- Wide-gamut photo viewing with embedded ICC profiles, EXIF metadata and HEIC orientation.
-- Cursor-anchored zoom (scroll wheel or trackpad/Windows `WM_GESTURE` pinch), panning, fit-to-window, 1:1, configurable slideshow mode and a thumbnail strip.
-- Remote photos load lazily: Iris reads the first 256 KiB, then uses HTTP Range requests for trailing metadata. Each photo is capped at 16 requests and 5 MiB in total.
+A few inert plugin-shaped types remain as empty shims so the window shell keeps its structure; they load no code and make no network requests.
 
-### Library and remote sources
+## Building
 
-- One sidebar with four reorderable views: **Catalog**, **Sources**, **Queue** and **Plugins**.
-- The play queue is separate from browsing and persists fail-closed to `queue.json`; supports local `.m3u/.m3u8` playlist import/export and personal `TimeMarker` editing, Markdown/FFmetadata export, and Command Palette quick-jump.
-- Location bookmarks, plus a fast scanner for slow SMB/UNC shares that avoids `stat` storms.
-- Built-in WebDAV source (`iris.webdav`): multiple servers, no OS mount needed, external subtitles, and credentials kept in the system keychain.
-- HTTP(S) streams go through a host-side session forwarder that sends credentials only to the source they belong to.
-
-### Customization
-
-- **Declarative Toolbar & Shell Layout (`layout.json`).** Reorder, add, group, or remove controls across the titlebar and media/fullscreen docks using built-in templates (**Iris**, **IINA Floating**, **PotPlayer Dual-Row**, **Minimal**) or the visual **Settings → Toolbar & Layout** editor, with responsive overflow priority and adaptive Popover anchoring.
-- **Theme v2 & Safe SVG Icon Packs.** Built-in light and dark palettes, custom UI/mono fonts, 85%–135% scaling, and zero-code theme packages with validated static SVG icon overrides — while keeping security dialogs on native high-contrast styling.
-- **Bilingual UI (`简体中文` / `English`).** Follow OS locale or live-switch in Settings across UI chrome, settings, and native menus.
-- **Workspace presets.** Five built-in presets (Default, Cinema, Review, Listening, Mini Player) and user-defined ones. Switching presets never overwrites your personal baseline in `settings.conf`, and each switch reverts the previous preset's changes.
-- **Keymaps & Mouse Mapping.** Four built-in schemes (Iris, mpv, PotPlayer, IINA), live search, per-action recording/unbinding, conflict override/locate, JSON import/export, and configurable mouse button / modifier-wheel gestures. Single-key shortcuts are suppressed while you type in text fields.
-- **Portable Config Backup & Restore.** Export or restore `settings.conf`, custom presets, `layout.json`, `keymap.json`, and optional bookmarks (`ProfileBundle`, `<= 2 MiB`) via file or clipboard — strictly excluding credentials, plugin secrets, watch history, and queue data, and refusing writes fail-closed if any target config file is write-blocked.
-
-## Platform support
-
-| Platform | Architecture | Video output | CI |
-|---|---|---|---|
-| macOS | Apple Silicon, Intel | `CAOpenGLLayer` | `macos-15`, `macos-15-intel` |
-| Windows | x86_64 (MSVC) | D3D11 + DirectComposition | `windows-2025` |
-
-Linux is not supported at this time.
-
-## Building from source
-
-### Prerequisites
-
-- Rust **1.100.0**, pinned in [`rust-toolchain.toml`](rust-toolchain.toml). `rustup` installs it automatically.
-- libmpv:
-  - **macOS:** `brew install mpv` (for development only, see the note below).
-  - **Windows (x64 MSVC):** set `MPV_LIB_DIR`, or place a development `mpv.lib` in `target/deps/mpv/`. The directory that holds the mpv DLL must be on `PATH`.
-
-### Build and run
+Requires Rust (version pinned by `rust-toolchain.toml`) and the libmpv development files. On Fedora:
 
 ```bash
+sudo dnf install rust cargo mpv-libs-devel pkg-config gcc
 cargo build --release
 ```
 
+Run it:
+
 ```bash
-./target/release/iris path/to/media
+./target/release/iris
+./target/release/iris /path/to/media        # open a file or folder
+./target/release/iris -- --clip.mp4         # paths starting with -
 ```
 
-> [!NOTE]
-> Builds linked against Homebrew's libmpv are for local development only and must not be redistributed. Release builds link a source-built LGPL media SDK. See [`.github/workflows/release-build.yml`](.github/workflows/release-build.yml) and the [licensing decision](docs/DECISIONS.md).
+`iris --help` shows usage; `iris --version` prints the version. Set `http_proxy` / `https_proxy` if the initial dependency download is slow.
 
-## Usage
+Checks:
 
-```text
-iris [PATH]          Open a file or folder
-iris -- -clip.mp4    Open a path that starts with "-"
-iris --help          Show usage
-iris --version       Show version
+```bash
+cargo fmt --all -- --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
-### Default keyboard shortcuts
+## Data and config
 
-The list below is the default Iris scheme. You can switch to the mpv or PotPlayer scheme, or rebind any action, under **Settings → Shortcuts**.
+On Linux everything lives in `$XDG_CONFIG_HOME/iris/` (default `~/.config/iris/`). `IRIS_SETTINGS` overrides the `settings.conf` path.
 
-<details>
-<summary>Show all shortcuts</summary>
-
-| Key | Action |
+| File / directory | Contents |
 |---|---|
-| `⌘P` / `Ctrl+P` | Command palette (actions, presets, themes, sources, plugin commands) |
-| `⌘O` / `Ctrl+O` | Open local file or folder |
-| `⌘U` / `Ctrl+U` | Open network stream |
-| `⌘F` / `Ctrl+F` | Search the current catalog |
-| `⌘R` / `Ctrl+R` | Refresh the current catalog or remote source |
-| `⌘,` / `Ctrl+,` | Settings |
-| `Alt+W` | Cycle workspace presets |
-| `Tab` | Toggle sidebar |
-| `F` / double-click | Toggle fullscreen |
-| `T` | Toggle always on top |
-| `I` / `⌘I` | Media info, decoder stats and EXIF |
-| `S` | Favorite / unfavorite |
-| `Space` | Play / pause (video and audio); toggle 1:1 (photos) |
-| `←` / `→` | Seek, or `Shift` for 6× larger steps (video); previous / next (photos) |
-| `,` / `.` | Step one frame back / forward |
-| `↑` / `↓` / `M` | Volume up / down / mute |
-| `[` / `]` / `Backspace` | Speed down / up / reset to 1.00× |
-| `V` / `J` / `Z` / `X` | Subtitle visibility / track / delay adjustment |
-| `Shift+,` / `Shift+.` | Previous / next subtitle line (keeps the paused state) |
-| `A` / `C` / `R` / `H` | Audio track / aspect ratio / rotate 90° / mirror |
-| `G` | Photo thumbnail strip |
-| `0` | Fit photo to window |
-| `⌘S` / `Ctrl+S` | Save screenshot of the current frame |
-| `⌘⌥⇧R` / `Ctrl+Alt+Shift+R` | Restore default appearance (cannot be rebound) |
-| `Esc` | Close the topmost layer (recorder, dialog, menu, palette, settings, overlay, search), then exit fullscreen |
+| `settings.conf` | Preferences and the active preset (fail-closed protection) |
+| `presets.json` | Custom workspace presets |
+| `layout.json` | Toolbar and shell layout overrides |
+| `keymap.json` | Shortcut scheme and custom bindings |
+| `locations.json` | Location bookmarks |
+| `queue.json` | Persistent play queue |
+| `annotations.json` | Time markers, ratings and colour labels |
+| `records.tsv` / `recent.tsv` | Favourites, resume positions and recent items |
 
-</details>
-
-## Plugins
-
-Plugins are WebAssembly modules that run in a [Wasmtime](https://wasmtime.dev) sandbox against the headless `iris-api` protocol (`protocol: 2`, `ABI: 2`). Within the permissions a user grants, a plugin can:
-
-- Add multi-instance data sources and remote search.
-- Restyle the UI (colors, corner radius, bar heights) or hide the title bar for a cinema-style window. The host always keeps recovery paths available.
-- Mount declarative widgets in the sidebar or in dialogs.
-- Draw interactive vector HUDs over the viewport. There are 7 overlay node types.
-- Write structured logs, which the host rate-limits and redacts.
-
-Official plugins: `iris.webdav` (WebDAV source) and `iris.guides` (composition guides). Community themes and plugins can be discovered via the built-in read-only **Community Plugin & Theme Directory** (`examples/registry.json`, [Registry Spec](docs/PLUGIN_REGISTRY.md)) or installed directly from GitHub Releases using npm-style specifiers (`owner/repo`, `github:owner/repo`, or `owner/repo#v0.0.2` to pin a tag) with streaming `SHA-256` verification, native permission review, a grouped **Capability Audit Summary**, per-plugin diagnostics/quota drawers, and automatic background updates that preserve credentials and defer hot-reload while media is playing. The [`examples/plugins/`](examples/plugins) directory includes four zero-Wasm declarative Theme v2 packs (`daylight-studio`, `nordic-glass`, `pot-studio`, `cinema-ui`) plus `watch-stats` and `virtual-audio` Wasm SDK examples, alongside the zero-dependency `scripts/iris-plugin.py` scaffolding and packaging CLI.
-
-Start with the [Plugin Development Guide](docs/PLUGINS.md).
-
-## Data and privacy
-
-Iris never writes to your local or remote media. All personal data lives in the platform's application data directory:
-
-| | Data | Credentials | Log |
-|---|---|---|---|
-| macOS | `~/Library/Application Support/Iris/` | Keychain | `~/Library/Logs/Iris/iris.log` |
-| Windows | `%APPDATA%\Iris\` | Credential Manager | `%LOCALAPPDATA%\Iris\iris.log` |
-
-<details>
-<summary>Files in the data directory</summary>
-
-| Path | Contents |
-|---|---|
-| `settings.conf` | Personal baseline preferences and the active preset ID (fail-closed) |
-| `presets.json` | User-defined workspace presets (fail-closed) |
-| `layout.json` | Custom declarative toolbar and shell slot layout overrides (fail-closed) |
-| `keymap.json` | Keymap scheme and custom bindings (fail-closed) |
-| `locations.json` | Location bookmarks (fail-closed) |
-| `queue.json` | Persistent play queue (fail-closed) |
-| `annotations.json` | Personal time markers, ratings and color labels |
-| `records.tsv`, `recent.tsv` | Favorites, resume positions and recent items. HTTP(S) URLs that carry user info, a query or a fragment are kept for the current session only. |
-| `credential_index.json` | Scopes and key names of stored credentials. Secrets themselves stay in the system credential store. |
-| `plugins-v2/` | Approved Wasm packages and install grants (override with `IRIS_PLUGINS_V2` during development) |
-| `plugin-v2-state/` | Non-sensitive plugin configuration, per install identity |
-| `plugin-v2-temp/` | Quota-limited temporary plugin artifacts |
-
-</details>
+Local and network media are always opened read-only.
 
 ## Project layout
 
 ```text
 crates/
-├── iris/                  GPUI desktop application: UI, native video compositing, platform integration
-├── iris-app/              Headless application orchestration (no GPUI, no direct iris-mpv):
-│                          PluginController, source/consent/modal/overlay workflows
-├── iris-plugin-host/      Wasm plugin host (Wasmtime): plugin lifecycle, capability grants,
-│                          bounded network and file access, stream relay, media enhancements
-├── iris-updater/          Client self-updater (no GPUI, no plugin runtime): Ed25519-signed
-│                          manifest verification, SHA-256 staging, and in-place replacement
-├── iris-core/             Headless core (no GPUI): player state machine, catalog and play queue,
-│                          presets, keymap, photo parsing and color matching, credential vault, logging
-├── iris-base/             Runtime and network base (rt / net): managed threads, cancellation and
-│                          deadlines, HTTP(S) client, system DNS, loopback HTTP server, WebSocket/TCP
-├── iris-mpv/              Hand-written libmpv FFI (client API, mpv_node, render handle)
-├── iris-api/              Headless plugin protocol (serde only)
-├── iris-plugin-sdk/       Guest-side SDK for writing Wasm plugins
-├── iris-plugin-webdav/    Official WebDAV source plugin (iris.webdav)
-└── iris-plugin-guides/    Official composition guides plugin (iris.guides)
-examples/plugins/          Example plugins
-docs/                      Architecture, decisions and plugin specifications
-scripts/                   Project checks and build tooling
+├── iris/        GPUI desktop app: UI, EGL/GL video compositing, Linux integration
+├── iris-app/    Headless application orchestration (no GPUI)
+├── iris-core/   Headless core: player state machine, catalog and queue, presets, keymap, photos, logging
+├── iris-base/   Runtime and network base: managed threads, HTTP(S), DNS, loopback server
+├── iris-mpv/    Hand-written libmpv FFI
+└── iris-api/    Headless protocol types (serde only)
 ```
 
-Dependencies point one way: `iris` → `iris-app` → `iris-plugin-host` / `iris-updater` → `iris-core` → `iris-base`, plus `iris-core` → `iris-mpv`. Only `iris` uses GPUI, and no host crate depends on the guest SDK. `scripts/check-project.py` checks the dependency graph in CI. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full rules.
+Dependencies point one way: `iris` → `iris-app` → `iris-core` → `iris-base` / `iris-mpv`; `iris-api` depends only on `serde`. Only `iris` uses GPUI.
 
-## Documentation
-
-> [!NOTE]
-> The design documents are currently written in Chinese.
-
-| Document | Description |
-|---|---|
-| [Changelog](CHANGELOG.md) | Release and continuous development history (`v0.0.7`–`v0.0.24`) |
-| [Architecture](docs/ARCHITECTURE.md) | Crate boundaries, rendering stack, data flow |
-| [Plugin Development Guide](docs/PLUGINS.md) | Writing and packaging plugins |
-| [Community Plugin Registry](docs/PLUGIN_REGISTRY.md) | Read-only `registry.json` schema, security model, capability audit & CI/hardware playbook |
-| [Plugin V2 Architecture](docs/PLUGIN_V2_ARCHITECTURE.md) | Full plugin contract, quotas and acceptance criteria |
-| [Plugin V2 Decisions](docs/PLUGIN_V2_DECISIONS.md) | Design decisions behind the plugin system |
-| [Decisions & Roadmap](docs/DECISIONS.md) | Technical direction, licensing and open questions |
-| [Discussions](docs/DISCUSSIONS.md) | Record of design discussions |
-| [Testing](docs/TESTING.md) | Test strategy and manual verification records |
-
-## Contributing
-
-Issues and pull requests are welcome. Before you submit a change, run the same checks as CI (the project scripts need Python 3.11 or later):
-
-```bash
-python3 scripts/check-project.py
-```
-
-```bash
-cargo fmt --all -- --check
-```
-
-```bash
-cargo clippy --locked --workspace --all-targets -- -D warnings
-```
-
-```bash
-cargo test --locked --workspace
-```
-
-```bash
-python3 scripts/run-plugin-v2-ci.py
-```
-
-`check-project.py` enforces architecture boundaries, module size limits, the dependency allowlist and icon and plugin manifest integrity.
+The Linux video path composites mpv frames through EGL/GL off-screen rendering; see `crates/iris/src/video/linux.rs`.
 
 ## License
 
@@ -264,6 +98,4 @@ The Iris application is dual-licensed under either of the following, at your opt
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 - MIT License ([LICENSE-MIT](LICENSE-MIT))
 
-Distributed builds dynamically link source-built LGPL media libraries. Third-party licenses, build configuration, and pinned upstream source revisions (`sources.lock.json`) are embedded inside each package's `compliance/` directory; the corresponding source archives are attached to each GitHub Release alongside the packages, and full reproducible build recipes are in this repository. See [Decisions § Licensing](docs/DECISIONS.md).
-
-Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in this project, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.
+Distributed builds must also comply with the licenses of libmpv / FFmpeg and other dependencies.
