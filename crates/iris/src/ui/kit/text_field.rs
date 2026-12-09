@@ -65,7 +65,6 @@ pub(in crate::ui) struct TextInputHub {
     pub(in crate::ui) recorder_focus: FocusHandle,
     pub(in crate::ui) buffers: TextInputBuffers,
     pub(in crate::ui) modal_scroll: ScrollHandle,
-    modal_scroll_tag: RefCell<Option<String>>,
     active_layout: Rc<RefCell<Option<ActiveTextLayout>>>,
     dragging_slot: Option<(ActiveSlot, Option<String>)>,
 }
@@ -93,21 +92,9 @@ impl TextInputHub {
             recorder_focus: cx.focus_handle(),
             buffers: TextInputBuffers::default(),
             modal_scroll: ScrollHandle::new(),
-            modal_scroll_tag: RefCell::new(None),
             active_layout: Rc::new(RefCell::new(None)),
             dragging_slot: None,
         }
-    }
-
-    /// Returns the shared plugin-modal scroll handle, resetting scroll offset to the top
-    /// whenever the active modal identity changes.
-    pub(in crate::ui) fn modal_scroll_for(&self, tag: &str) -> ScrollHandle {
-        let mut cur = self.modal_scroll_tag.borrow_mut();
-        if cur.as_deref() != Some(tag) {
-            *cur = Some(tag.to_owned());
-            self.modal_scroll.set_offset(point(px(0.), px(0.)));
-        }
-        self.modal_scroll.clone()
     }
 
     pub(in crate::ui) fn is_any_focused(&self, window: &Window) -> bool {
@@ -140,29 +127,7 @@ pub(in crate::ui) struct TextFieldSpec {
     pub(in crate::ui) borderless: bool,
 }
 
-impl TextFieldSpec {
-    pub(in crate::ui) fn form(
-        key: String,
-        seed: Option<String>,
-        placeholder: impl Into<SharedString>,
-        secret: bool,
-        on_enter: Option<FormEnterCallback>,
-    ) -> Self {
-        Self {
-            id: SharedString::from(format!("form:{key}")),
-            kind: TextFieldKind::Form {
-                key,
-                seed,
-                secret,
-                on_enter,
-            },
-            placeholder: placeholder.into(),
-            height: px(30.),
-            leading_icon: None,
-            borderless: false,
-        }
-    }
-}
+impl TextFieldSpec {}
 
 fn active_slot(shell: &WindowShell, window: &Window) -> Option<ActiveSlot> {
     let ti = &shell.text_inputs;

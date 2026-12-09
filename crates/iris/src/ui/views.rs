@@ -2,8 +2,7 @@
 //! predicates guarding unnecessary frame invalidation (e.g. hidden fullscreen chrome).
 
 use gpui::{App, Context, Entity, Window};
-use iris_app::DirtySlots;
-use iris_app::{PlaybackDomainChanges, PluginDomainChanges};
+use iris_app::PlaybackDomainChanges;
 use iris_core::library::Kind;
 
 use super::WindowShell;
@@ -17,39 +16,6 @@ pub(in crate::ui) fn model_listener<E: 'static>(
     move |ev, window, cx| {
         let _ = weak.update(cx, |this, cx| f(this, ev, window, cx));
     }
-}
-
-/// Pure predicate deciding whether a plugin batch outcome requires repainting the window.
-pub(in crate::ui) const fn should_repaint_plugin_outcome(
-    dirty: DirtySlots,
-    status_changed: bool,
-    domain: &PluginDomainChanges,
-    dock_visible: bool,
-    sidebar_plugins_visible: bool,
-) -> bool {
-    dirty.theme
-        || dirty.overlay
-        || dirty.modal
-        || dirty.sources
-        || dirty.presets
-        || (dirty.sidebar && sidebar_plugins_visible)
-        || ((dirty.status || dirty.toolbar) && dock_visible)
-        || status_changed
-        || domain.theme_changed
-        || domain.presets_changed
-        || domain.close_overlays
-        || domain.uninstalled_changed
-        || domain.stream_meta_cleared
-        || domain.favorites_changed
-        || domain.catalog_changed
-        || domain.consent_changed
-        || domain.modal_changed
-        || domain.playback_changed
-        || domain.timeline_changed
-        || domain.track_changed
-        || domain.lut_changed
-        || domain.overlay_changed
-        || domain.annotations_changed
 }
 
 /// Pure predicate deciding whether a playback session update batch requires repainting the window.
@@ -81,66 +47,9 @@ pub(in crate::ui) const fn should_repaint_playback(
 
 #[cfg(test)]
 mod tests {
-    use super::{should_repaint_playback, should_repaint_plugin_outcome};
-    use iris_app::DirtySlots;
-    use iris_app::{PlaybackDomainChanges, PluginDomainChanges};
+    use super::should_repaint_playback;
+    use iris_app::PlaybackDomainChanges;
     use iris_core::library::Kind;
-
-    #[test]
-    fn plugin_repaint_skips_hidden_sidebar_and_hidden_dock_slots() {
-        let empty = PluginDomainChanges::default();
-        let sb_slot = DirtySlots {
-            sidebar: true,
-            ..Default::default()
-        };
-        assert!(should_repaint_plugin_outcome(
-            sb_slot, false, &empty, true, true
-        ));
-        assert!(!should_repaint_plugin_outcome(
-            sb_slot, false, &empty, true, false
-        ));
-
-        let dock_slot = DirtySlots {
-            status: true,
-            toolbar: true,
-            ..Default::default()
-        };
-        assert!(should_repaint_plugin_outcome(
-            dock_slot, false, &empty, true, false
-        ));
-        assert!(!should_repaint_plugin_outcome(
-            dock_slot, false, &empty, false, false
-        ));
-
-        assert!(should_repaint_plugin_outcome(
-            DirtySlots {
-                overlay: true,
-                ..Default::default()
-            },
-            false,
-            &empty,
-            false,
-            false,
-        ));
-        assert!(should_repaint_plugin_outcome(
-            DirtySlots {
-                modal: true,
-                ..Default::default()
-            },
-            false,
-            &empty,
-            false,
-            false,
-        ));
-        assert!(!should_repaint_plugin_outcome(
-            DirtySlots::default(),
-            false,
-            &empty,
-            true,
-            true,
-        ));
-    }
-
     #[test]
     fn playback_repaint_skips_hidden_fullscreen_ticks_and_closed_settings_device_hotplug() {
         let idle_video = PlaybackDomainChanges {

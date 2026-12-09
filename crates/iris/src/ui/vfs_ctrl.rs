@@ -7,11 +7,10 @@ use std::time::Instant;
 use gpui::{Context, Window};
 use iris_api::SourceManageAction;
 use iris_app::{
-    ActiveSource, BookmarkAction, DirectStreamTarget, MediaOpenCommit, StepAction,
-    parse_direct_stream_input_for,
+    BookmarkAction, DirectStreamTarget, MediaOpenCommit, StepAction, parse_direct_stream_input_for,
 };
 use iris_core::bookmarks::PinnedBookmark;
-use iris_core::catalog::{CatalogItem, CatalogItemKind, MediaFilter};
+use iris_core::catalog::{CatalogItem, CatalogItemKind};
 use iris_core::library::Kind;
 use iris_core::media_uri::MediaUri;
 use iris_core::photo;
@@ -223,48 +222,6 @@ impl WindowShell {
         }
         self.catalog_ui.auto_load_more_key = next_key;
         self.apply_plugin_outcome(out, None, cx);
-    }
-
-    /// Triggers automatic next-page pagination once per `(dir_generation, plugin, source, folder, page)`
-    /// while the active plugin source is unfiltered, unsearched, idle, and error-free.
-    pub(super) fn auto_load_more_plugin_source(
-        &mut self,
-        plugin_id: String,
-        source_id: String,
-        folder_id: Option<String>,
-        next_page: String,
-        cx: &mut Context<Self>,
-    ) {
-        if self.catalog().filter() != MediaFilter::All
-            || !self.catalog().search_query().trim().is_empty()
-        {
-            return;
-        }
-        let ActiveSource::Plugin(ps) = self.catalog().active_source() else {
-            return;
-        };
-        if ps.plugin_id != plugin_id
-            || ps.source_id != source_id
-            || ps.folder_id != folder_id
-            || ps.next_page.as_deref() != Some(next_page.as_str())
-            || ps.loading
-            || ps.error.is_some()
-            || ps.remote_search_query.is_some()
-        {
-            return;
-        }
-        let key = AutoLoadMoreKey {
-            dir_generation: self.catalog().dir_generation(),
-            plugin_id: plugin_id.clone(),
-            source_id: source_id.clone(),
-            folder_id: folder_id.clone(),
-            next_page: next_page.clone(),
-        };
-        if self.catalog_ui.auto_load_more_key.as_ref() == Some(&key) {
-            return;
-        }
-        self.catalog_ui.auto_load_more_key = Some(key);
-        self.browse_plugin_source(&plugin_id, &source_id, folder_id, Some(next_page), None, cx);
     }
 
     pub(super) fn manage_plugin_source(

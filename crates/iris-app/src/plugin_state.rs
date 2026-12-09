@@ -133,7 +133,6 @@ pub struct PluginDiagnosticsSnapshot {
 pub struct PluginController {
     locale: UiLocale,
     stream_meta: Option<ActiveStreamMeta>,
-    theme_summary: ActiveThemeSummary,
 }
 
 impl PluginController {

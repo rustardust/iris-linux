@@ -701,7 +701,6 @@ pub(in crate::ui) fn cleared_progress_toast(loc: UiLocale, count: usize) -> Stri
 
 #[cfg(test)]
 mod tests {
-    use iris_app::DiagnosticSource;
     use iris_core::locale::{AppLocale, UiLocale};
     use iris_core::settings::ResolvedChromeStyle;
 
@@ -933,7 +932,6 @@ mod tests {
             history_cleanup_section_label(UiLocale::En),
             prune_missing_btn(UiLocale::En),
             workspace::shortcut_filter_all(UiLocale::En),
-            workspace::plugin_dir_fetching_btn(UiLocale::En),
         ] {
             assert!(!en.is_empty() && !has_cjk(en), "CJK in EN label: {en}");
         }
@@ -942,47 +940,8 @@ mod tests {
             pruned_missing_toast(UiLocale::En, 2),
             workspace::shortcut_filter_modified(UiLocale::En, 0),
             workspace::shortcut_filter_modified(UiLocale::En, 3),
-            workspace::plugin_gh_release_label("v1.0.0"),
         ] {
             assert!(!s.is_empty() && !has_cjk(&s), "CJK in EN string: {s}");
-        }
-        for src in [
-            DiagnosticSource::GuestLog,
-            DiagnosticSource::HostError,
-            DiagnosticSource::QuotaDenied,
-            DiagnosticSource::Lifecycle,
-        ] {
-            let en = workspace::diagnostic_source_label(UiLocale::En, src);
-            assert!(!en.is_empty() && !has_cjk(en));
-        }
-        for raw in [
-            "Wasm 内存",
-            "宿主内存",
-            "临时磁盘",
-            "叠层内存",
-            "控制实例",
-            "流实例",
-            "异步任务",
-            "活跃句柄",
-            "HTTP 连接",
-            "控制 HTTP",
-            "WebSocket",
-            "TCP 连接",
-            "流读取",
-            "文件校验",
-            "DNS 解析",
-            "认证回调",
-            "播放会话",
-            "流清单条目",
-            "中继线程",
-            "弹幕/叠层条数",
-            "外挂轨道",
-        ] {
-            let en = workspace::quota_item_label(UiLocale::En, raw);
-            assert!(
-                !en.is_empty() && !has_cjk(en),
-                "untranslated quota: {raw} -> {en}"
-            );
         }
     }
 }

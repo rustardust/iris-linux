@@ -117,17 +117,6 @@ impl WindowShell {
                 self.text_inputs.form_focus.focus(window);
                 self.overlays.open_dialog(dialog);
             }
-            BuiltinDialog::InstallGithubPlugin => {
-                self.set_form_value("github_plugin_spec", "");
-                self.text_inputs.active_form_key = Some("github_plugin_spec".into());
-                self.text_inputs.form_focus.focus(window);
-                self.overlays.open_dialog_over_settings(dialog);
-            }
-            BuiltinDialog::ConfirmUninstallPlugin { .. } => {
-                self.overlays.open_dialog_over_settings(dialog);
-                self.text_inputs.active_form_key = None;
-                self.focus.focus(window);
-            }
             BuiltinDialog::SavePreset { .. } => {
                 self.set_form_value("preset_name", "");
                 self.set_form_value("preset_desc", "");
@@ -350,37 +339,6 @@ impl WindowShell {
                 self.touch_dock_if_visible(cx);
                 self.notify_ui(cx);
                 self.native_annotation(Some(AnnotationEdit::UpsertMarker { marker }), cx);
-            }
-            BuiltinDialog::InstallGithubPlugin => {
-                let spec = self.form_value("github_plugin_spec").trim().to_string();
-                match self.app.install_plugin_from_github(&spec) {
-                    Ok(out) => {
-                        self.overlays.dialog = None;
-                        self.overlays.dialog_error = None;
-                        self.text_inputs.active_form_key = None;
-                        self.focus.focus(w);
-                        self.apply_plugin_outcome(out, Some(w), cx);
-                        self.touch_dock_if_visible(cx);
-                        self.notify_ui(cx);
-                    }
-                    Err(err) => {
-                        self.overlays.dialog_error = Some(err.into());
-                        self.notify_ui(cx);
-                    }
-                }
-            }
-            BuiltinDialog::ConfirmUninstallPlugin {
-                plugin_id,
-                keep_data,
-                ..
-            } => {
-                self.overlays.dialog = None;
-                self.overlays.dialog_error = None;
-                self.text_inputs.active_form_key = None;
-                self.focus.focus(w);
-                self.touch_dock_if_visible(cx);
-                self.notify_ui(cx);
-                self.uninstall_plugin(&plugin_id, keep_data, cx);
             }
             BuiltinDialog::SavePreset { scope } => {
                 let name = self.form_value("preset_name").trim().to_string();
@@ -658,133 +616,6 @@ impl DialogCx<'_> {
         )
     }
 
-    fn install_github_plugin(&self, cur_val: &str) -> DialogParts {
-        let (loc, t) = (self.loc, self.t);
-        let inp = self.input(
-            "dlg-gh-plugin-spec",
-            "github_plugin_spec",
-            loc.pick(
-                "Alpenl/iris-plugin-youtube 或 github:owner/repo#v0.0.2",
-                "Alpenl/iris-plugin-youtube or github:owner/repo#v0.0.2",
-            ),
-        );
-        let presets = [
-            ("Bilibili", "Alpenl/iris-plugin-bilibili"),
-            ("YouTube", "Alpenl/iris-plugin-youtube"),
-            (
-                loc.pick("百度网盘", "Baidu Drive"),
-                "Alpenl/iris-plugin-baidupan",
-            ),
-        ];
-        let quick_row = div().w_full().flex().flex_wrap().gap(px(6.)).children(
-            presets.into_iter().enumerate().map(|(ix, (label, spec))| {
-                let active = cur_val.trim().eq_ignore_ascii_case(spec);
-                chip_button(("gh-preset", ix), format!("{label} ({spec})"), active, t).on_click(
-                    model_listener(self.model, move |this, _, w, cx| {
-                        this.set_form_value("github_plugin_spec", spec);
-                        this.overlays.dialog_error = None;
-                        this.text_inputs.active_form_key = Some("github_plugin_spec".into());
-                        this.text_inputs.form_focus.focus(w);
-                        this.notify_ui(cx);
-                    }),
-                )
-            }),
-        );
-        let content = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(note(
-                loc.pick(
-                    "支持 npm 风格简写（owner/repo、github:owner/repo）、#tag 或 @tag 版本锁定，以及完整 GitHub 仓库/Release 链接。",
-                    "Supports owner/repo, github:owner/repo, #tag/@tag version pins, or full GitHub repo/release URLs.",
-                ),
-                t.text_sm,
-                t.text_dim,
-            ))
-            .child(inp)
-            .child(note(
-                loc.pick("常用社区插件快捷填入：", "Popular community plugins:"),
-                t.text_xs,
-                t.text_faint,
-            ))
-            .child(quick_row)
-            .child(note(
-                loc.pick(
-                    "将从仓库 GitHub Releases 下载预编译 .irisplugin 并强校验 SHA-256，首次安装需确认权限；未锁版本时后续自动更新并保留登录态。",
-                    "Downloads prebuilt .irisplugin from GitHub Releases with SHA-256 verification and permission review; unpinned installs auto-update while keeping credentials.",
-                ),
-                t.text_xs,
-                t.text_faint,
-            ))
-            .into_any_element();
-        (
-            loc.pick("从 GitHub 安装插件", "Install Plugin from GitHub"),
-            loc.pick("拉取并审核", "Fetch & Review"),
-            content,
-        )
-    }
-
-    fn confirm_uninstall(
-        &self,
-        plugin_id: String,
-        plugin_name: String,
-        keep_data: bool,
-    ) -> DialogParts {
-        let (loc, t) = (self.loc, self.t);
-        let pid_toggle = plugin_id.clone();
-        let name_toggle = plugin_name.clone();
-        let desc = if keep_data {
-            loc.pick(
-                "将立即停止并移除该插件包；登录凭据与偏好设置将保留在本地，重新安装插件包时可由你选择是否恢复。",
-                "Stops and removes the plugin package while keeping credentials and preferences locally for future reinstall.",
-            )
-        } else {
-            loc.pick(
-                "将立即停止该插件并彻底清除其安装包、登录凭据、本地状态与网络授权记录。",
-                "Stops the plugin and permanently removes its package, credentials, local state, and network grants.",
-            )
-        };
-        let prompt = match loc {
-            UiLocale::ZhHans => format!("确定要删除插件「{plugin_name}」吗？"),
-            UiLocale::En => format!("Remove plugin \"{plugin_name}\"?"),
-        };
-        let content = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(note(prompt, t.text_md, t.text))
-            .child(
-                note(plugin_id, t.text_sm, t.text_muted).font_family(ThemeFonts::of(self.cx).mono),
-            )
-            .child(checkbox(
-                "uninstall-keep-data",
-                keep_data,
-                loc.pick(
-                    "保留登录凭据与偏好设置（供后续重装恢复）",
-                    "Keep credentials and preferences for future reinstall",
-                ),
-                t,
-                model_listener(self.model, move |this, _, _, cx| {
-                    this.overlays.dialog = Some(BuiltinDialog::ConfirmUninstallPlugin {
-                        plugin_id: pid_toggle.clone(),
-                        plugin_name: name_toggle.clone(),
-                        keep_data: !keep_data,
-                    });
-                    this.notify_ui(cx);
-                }),
-            ))
-            .child(note(desc, t.text_sm, t.text_dim))
-            .into_any_element();
-        (
-            loc.pick("删除插件", "Remove Plugin"),
-            loc.pick("确认删除", "Remove"),
-            content,
-        )
-    }
-
     fn save_preset(
         &self,
         scope: PresetCaptureScope,
@@ -985,15 +816,11 @@ pub(super) fn render_builtin_dialog(
         let st = m.playback_view().state();
         (st.time_pos, st.duration)
     };
-    let is_danger = matches!(dialog, BuiltinDialog::ConfirmUninstallPlugin { .. });
+    let is_danger = false;
     let scroll_key: SharedString = match &dialog {
         BuiltinDialog::OpenUrl => "open-url".into(),
         BuiltinDialog::JumpToTime => "jump-to-time".into(),
         BuiltinDialog::EditTimeMarker { id, .. } => format!("edit-marker:{id}").into(),
-        BuiltinDialog::InstallGithubPlugin => "install-github-plugin".into(),
-        BuiltinDialog::ConfirmUninstallPlugin { plugin_id, .. } => {
-            format!("confirm-uninstall:{plugin_id}").into()
-        }
         BuiltinDialog::SavePreset { .. } => "save-preset".into(),
         BuiltinDialog::EditPreset { id } => format!("edit-preset:{id}").into(),
     };
@@ -1007,14 +834,6 @@ pub(super) fn render_builtin_dialog(
             color,
             ..
         } => dcx.edit_time_marker(id, position_ms, color),
-        BuiltinDialog::InstallGithubPlugin => {
-            dcx.install_github_plugin(m.form_value("github_plugin_spec"))
-        }
-        BuiltinDialog::ConfirmUninstallPlugin {
-            plugin_id,
-            plugin_name,
-            keep_data,
-        } => dcx.confirm_uninstall(plugin_id, plugin_name, keep_data),
         BuiltinDialog::SavePreset { scope } => dcx.save_preset(scope, cur_win_size),
         BuiltinDialog::EditPreset { .. } => dcx.edit_preset(),
     };

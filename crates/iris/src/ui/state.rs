@@ -170,7 +170,7 @@ pub(crate) enum SettingsSubView {
     Plugins(PluginsView),
 }
 
-/// Host built-in lightweight modals (`OpenUrl`, `JumpToTime`, `EditTimeMarker`, `InstallGithubPlugin`, `ConfirmUninstallPlugin`).
+/// Host built-in lightweight modals (`OpenUrl`, `JumpToTime`, `EditTimeMarker`, presets).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BuiltinDialog {
     OpenUrl,
@@ -180,12 +180,6 @@ pub(crate) enum BuiltinDialog {
         position_ms: u64,
         label: String,
         color: Option<ColorLabel>,
-    },
-    InstallGithubPlugin,
-    ConfirmUninstallPlugin {
-        plugin_id: String,
-        plugin_name: String,
-        keep_data: bool,
     },
     SavePreset {
         scope: PresetCaptureScope,

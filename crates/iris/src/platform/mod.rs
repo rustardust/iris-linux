@@ -284,40 +284,6 @@ fn decode_thumbnail_fallback(path: &Path, max_dim: u32) -> Option<Arc<RenderImag
     Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
 }
 
-/// Network thumbnails never become native file paths or GPU-loaded URLs.
-pub(crate) fn decode_remote_thumbnail(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    if bytes.len() > 4 << 20 {
-        return None;
-    }
-    let format = image::guess_format(bytes).ok()?;
-    if !matches!(
-        format,
-        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
-    ) {
-        return None;
-    }
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(64 << 20);
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    reader.limits(limits.clone());
-    let mut decoder = reader.into_decoder().ok()?;
-    limits.reserve(decoder.total_bytes()).ok()?;
-    decoder.set_limits(limits).ok()?;
-    let orientation = decoder.orientation().ok()?;
-    let decoded = image::DynamicImage::from_decoder(decoder).ok()?;
-    // Downscale into the square 64×64 box BEFORE rotating/flipping so EXIF-oriented
-    // high-res images rotate at most 4K pixels instead of up to 16M pixels.
-    let mut thumb = decoded.thumbnail(64, 64);
-    thumb.apply_orientation(orientation);
-    let mut rgba = thumb.into_rgba8();
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
-}
-
 pub(crate) fn apply_exif_orientation(
     img: image::DynamicImage,
     orientation: u16,
@@ -336,7 +302,8 @@ pub(crate) fn apply_exif_orientation(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_remote_thumbnail, macos_cocoa_frame, win32_outer_rect_for_client};
+    #[allow(unused_imports)]
+    use super::{macos_cocoa_frame, win32_outer_rect_for_client};
 
     #[test]
     fn macos_cocoa_frame_roundtrips_with_gpui_screen_local_bounds_across_displays() {
@@ -394,68 +361,5 @@ mod tests {
                 assert!((got_cli_h - desired.3).abs() <= 1.0, "scale={scale} h");
             }
         }
-    }
-
-    #[test]
-    fn network_thumbnail_decode_is_format_and_allocation_bounded() {
-        let encode = |width, height| {
-            let mut out = std::io::Cursor::new(Vec::new());
-            image::DynamicImage::new_rgba8(width, height)
-                .write_to(&mut out, image::ImageFormat::Png)
-                .unwrap();
-            out.into_inner()
-        };
-        assert!(decode_remote_thumbnail(&encode(2, 3)).is_some());
-        assert!(decode_remote_thumbnail(&encode(4097, 1)).is_none());
-        assert!(decode_remote_thumbnail(&vec![0; (4 << 20) + 1]).is_none());
-        assert!(
-            decode_remote_thumbnail(b"<svg><image href='http://127.0.0.1/private'/></svg>")
-                .is_none()
-        );
-        assert!(decode_remote_thumbnail(b"\x89PNG\r\n\x1a\ntruncated").is_none());
-    }
-
-    #[test]
-    fn network_thumbnail_preserves_exif_rotation_after_early_downscale() {
-        // Non-square 320x160 image: left half pure red, right half pure blue.
-        let img = image::RgbImage::from_fn(320, 160, |x, _y| {
-            if x < 160 {
-                image::Rgb([255, 0, 0])
-            } else {
-                image::Rgb([0, 0, 255])
-            }
-        });
-        let mut raw_jpeg = Vec::new();
-        {
-            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut raw_jpeg, 95);
-            enc.encode_image(&img).unwrap();
-        }
-        // Inject EXIF Orientation=6 (90 deg CW): 320x160 -> portrait 32x64, top half red, bottom half blue.
-        let exif_o6: &[u8] = &[
-            0xFF, 0xE1, 0x00, 0x22, b'E', b'x', b'i', b'f', 0x00, 0x00, b'M', b'M', 0x00, 0x2A,
-            0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01,
-            0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        ];
-        let mut jpeg_o6 = Vec::with_capacity(raw_jpeg.len() + exif_o6.len());
-        jpeg_o6.extend_from_slice(&raw_jpeg[..2]);
-        jpeg_o6.extend_from_slice(exif_o6);
-        jpeg_o6.extend_from_slice(&raw_jpeg[2..]);
-
-        let out = decode_remote_thumbnail(&jpeg_o6).expect("decode rotated remote jpeg");
-        let sz = out.size(0);
-        assert_eq!((i32::from(sz.width), i32::from(sz.height)), (32, 64));
-        let bytes = out.as_bytes(0).expect("bgra bytes");
-        // Top-center pixel (x=16, y=4) must be pure red in BGRA: [B~0, G~0, R~255, A=255].
-        let top_px = &bytes[(4 * 32 + 16) * 4..][..4];
-        assert!(
-            top_px[2] > 220 && top_px[0] < 30 && top_px[3] == 255,
-            "expected top pixel red (BGRA), got {top_px:?}"
-        );
-        // Bottom-center pixel (x=16, y=59) must be pure blue in BGRA: [B~255, G~0, R~0, A=255].
-        let bot_px = &bytes[(59 * 32 + 16) * 4..][..4];
-        assert!(
-            bot_px[0] > 220 && bot_px[2] < 30 && bot_px[3] == 255,
-            "expected bottom pixel blue (BGRA), got {bot_px:?}"
-        );
     }
 }

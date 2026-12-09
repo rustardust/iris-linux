@@ -1,13 +1,11 @@
-use std::io::{Cursor, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use iris_api::v2::Capability;
-use iris_api::{CommandSpec, UiThemeSpec};
 use iris_core::media_uri::MediaUri;
 use iris_core::player::{
     Chapter, Command as PlayerCommand, ExternalTrack, MonitorLutFilter, PlaybackState,
@@ -36,15 +34,6 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-#[track_caller]
-pub(super) fn wait_until(label: &str, mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !check() {
-        assert!(Instant::now() < deadline, "timed out waiting for {label}");
-        thread::sleep(Duration::from_millis(5));
     }
 }
 

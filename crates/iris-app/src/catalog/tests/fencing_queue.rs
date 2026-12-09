@@ -153,7 +153,7 @@ fn async_generation_fencing_discards_stale_local_refresh_plugin_page_and_favorit
 
 #[test]
 fn cross_source_play_queue_ipc_batch_planning_and_step_priority() {
-    let server = LoopbackMediaServer::start(b"FAKEVIDEO".to_vec());
+    let _server = LoopbackMediaServer::start(b"FAKEVIDEO".to_vec());
     let mut rig = CatalogRig::new("catalog-queue-step");
     let media_dir = rig.dir.0.join("QueueMedia");
     std::fs::create_dir_all(&media_dir).unwrap();

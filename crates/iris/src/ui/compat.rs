@@ -12,7 +12,6 @@ use iris_app::{PluginBatchOutcome, PluginController, PluginSideEffect};
 use iris_core::media_uri::MediaUri;
 
 use super::WindowShell;
-use super::state::PluginsView;
 use crate::assets::Icon;
 
 impl WindowShell {
@@ -162,24 +161,7 @@ impl WindowShell {
     ) {
     }
 
-    pub(in crate::ui) fn uninstall_plugin(
-        &mut self,
-        _id: &str,
-        _keep_data: bool,
-        _cx: &mut Context<Self>,
-    ) {
-    }
-
     pub(in crate::ui) fn reload_plugins(&mut self, _cx: &mut Context<Self>) {}
-
-    pub(in crate::ui) fn show_plugins_view(
-        &mut self,
-        view: PluginsView,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.overlays.plugins_view = view;
-    }
 
     pub(in crate::ui) fn clear_plugin_sidebar_runtime(
         &mut self,
@@ -198,13 +180,6 @@ impl WindowShell {
         false
     }
 
-    pub(in crate::ui) fn trigger_github_plugin_update_check(
-        &mut self,
-        _only_plugin: Option<&str>,
-        _cx: &mut Context<Self>,
-    ) {
-    }
-
     pub(in crate::ui) fn copy_markers_markdown(&mut self, _cx: &mut Context<Self>) {}
 
     pub(in crate::ui) fn copy_markers_ffmetadata(&mut self, _cx: &mut Context<Self>) {}
@@ -213,11 +188,33 @@ impl WindowShell {
         self.notify_ui(cx);
     }
 
+    /// Applies a local annotation edit directly against the owner-side store.
     pub(in crate::ui) fn native_annotation(
         &mut self,
-        _edit: Option<iris_core::store::AnnotationEdit>,
-        _cx: &mut Context<Self>,
+        edit: Option<iris_core::store::AnnotationEdit>,
+        cx: &mut Context<Self>,
     ) {
+        let Some(edit) = edit else { return };
+        let Some(uri) = self.playback_view().current_media_uri() else {
+            return;
+        };
+        if !self.playback_view().may_share_current_identity() {
+            return;
+        }
+        let Some(target) = self.app.annotation_target() else {
+            return;
+        };
+        let result = target.transact(
+            Some((std::slice::from_ref(&uri), &edit)),
+            "host",
+            |_, _| Ok(std::sync::Arc::new(()) as std::sync::Arc<dyn std::any::Any + Send + Sync>),
+            || Ok(()),
+        );
+        if let Ok(snapshot) = result
+            && self.app.apply_annotation_snapshot(snapshot)
+        {
+            self.refresh_annotations(cx);
+        }
     }
 
     pub(in crate::ui) fn next_quick_marker_id(&self, position_ms: u64) -> String {

@@ -336,11 +336,6 @@ impl WorkbenchController {
         self.preset_rt.record_user_edit(&self.settings);
     }
 
-    pub(crate) fn save_settings_with_forced_plugin(&mut self, plugin_id: &str) {
-        self.preset_rt
-            .record_user_edit_with_forced(&self.settings, Some(plugin_id));
-    }
-
     pub fn is_settings_write_blocked(&self) -> bool {
         self.settings_write_blocked
     }

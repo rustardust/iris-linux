@@ -90,13 +90,6 @@ impl<V> ModalShellSpec<V> {
         self
     }
 
-    pub(in crate::ui) fn with_submit_disabled(mut self, disabled: bool) -> Self {
-        if let Some(footer) = &mut self.footer {
-            footer.submit_disabled = disabled;
-        }
-        self
-    }
-
     pub(in crate::ui) fn with_submit_danger(mut self, danger: bool) -> Self {
         if let Some(footer) = &mut self.footer {
             footer.submit_danger = danger;
@@ -106,17 +99,6 @@ impl<V> ModalShellSpec<V> {
 
     pub(in crate::ui) fn with_body_scroll_key(mut self, key: impl Into<SharedString>) -> Self {
         self.body_scroll_key = Some(key.into());
-        self
-    }
-
-    pub(in crate::ui) fn with_body_scroll_handle(mut self, handle: ScrollHandle) -> Self {
-        self.body_scroll_handle = Some(handle);
-        self
-    }
-
-    pub(in crate::ui) fn with_body_children(mut self, children: Vec<AnyElement>, gap: f32) -> Self {
-        self.body_children = Some(children);
-        self.body_gap = gap;
         self
     }
 }

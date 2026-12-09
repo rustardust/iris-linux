@@ -587,13 +587,9 @@ fn apply_metric_override(slot: &mut f32, value: Option<f32>, min: f32, max: f32)
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use gpui::{px, rgb, rgba};
     use iris_api::UiThemeSpec;
-    use iris_api::v2::Manifest;
 
-    use super::contrast::{MIN_BRAND_CONTRAST, contrast, relative_luminance};
     use super::{
         BUILTIN_THEMES, DOCK_H, OLED_PALETTE, ROW_H, TITLEBAR_H, ThemeTokens, parse_hex_rgba,
     };

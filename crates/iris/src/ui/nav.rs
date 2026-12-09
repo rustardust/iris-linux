@@ -9,7 +9,7 @@ use iris_core::catalog::SidebarMode;
 use super::WindowShell;
 use super::kit::list_row::scrollbar_offset_for_pointer;
 use super::kit::text_field::TextFieldKind;
-use super::state::{BuiltinDialog, ScrollbarDrag, ScrollbarTarget, settings_keys};
+use super::state::{ScrollbarDrag, ScrollbarTarget, settings_keys};
 
 /// Pure cursor stepping helpers for flat lists and divider/header-bearing menus.
 pub(in crate::ui) struct ListCursor;
@@ -367,26 +367,8 @@ impl WindowShell {
             }
             RootNavLayer::BuiltinDialog => match key {
                 "enter" => {
-                    if matches!(
-                        self.overlays.dialog,
-                        Some(BuiltinDialog::ConfirmUninstallPlugin { .. })
-                    ) {
-                        true
-                    } else {
-                        self.submit_builtin_dialog(window, cx);
-                        true
-                    }
-                }
-                "space" => {
-                    if let Some(BuiltinDialog::ConfirmUninstallPlugin { keep_data, .. }) =
-                        self.overlays.dialog.as_mut()
-                    {
-                        *keep_data = !*keep_data;
-                        self.notify_ui(cx);
-                        true
-                    } else {
-                        false
-                    }
+                    self.submit_builtin_dialog(window, cx);
+                    true
                 }
                 _ => false,
             },

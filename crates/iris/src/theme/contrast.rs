@@ -12,8 +12,6 @@ use super::ThemePalette;
 
 #[cfg(test)]
 pub(super) const MIN_TEXT_CONTRAST: f32 = 4.5;
-#[cfg(test)]
-pub(super) const MIN_BRAND_CONTRAST: f32 = 3.2;
 
 pub(super) fn linearize_srgb(channel: f32) -> f32 {
     let c = channel.clamp(0.0, 1.0);

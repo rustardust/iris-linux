@@ -35,8 +35,6 @@ use crate::theme::{ThemeFonts, ThemeTokens};
 struct DirRowCtx<'a> {
     cur_uri: Option<&'a MediaUri>,
     focused_ix: Option<usize>,
-    plugin_loading: bool,
-    plugin_has_error: bool,
     loc: UiLocale,
     t: ThemeTokens,
 }
@@ -769,15 +767,9 @@ pub(super) fn render_sidebar_files(
             } else {
                 None
             };
-            let (plugin_loading, plugin_has_error) = match m.catalog().active_source() {
-                ActiveSource::Plugin(ps) => (ps.loading, ps.error.is_some()),
-                ActiveSource::Local => (false, false),
-            };
             let row_ctx = DirRowCtx {
                 cur_uri: cur_uri.as_ref(),
                 focused_ix,
-                plugin_loading,
-                plugin_has_error,
                 loc: m.ui_locale(),
                 t,
             };

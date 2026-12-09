@@ -1,6 +1,5 @@
 //! Bilingual (`zh-Hans` / `en`) playback chrome labels, capability badges, and canonical UI terminology.
 
-use iris_api::v2::Capability;
 pub(in crate::ui) use iris_app::{
     aspect_label_for as aspect_label, track_label_for as track_label,
 };
@@ -79,31 +78,6 @@ pub(in crate::ui) fn chapter_title(locale: UiLocale, index: usize, raw: &str) ->
         }
     } else {
         trimmed.to_string()
-    }
-}
-
-pub(in crate::ui) const fn capability_label(locale: UiLocale, cap: Capability) -> &'static str {
-    match cap {
-        Capability::ReadState => locale.pick(
-            "读取播放状态与媒体身份",
-            "Read Playback State & Media Identity",
-        ),
-        Capability::ControlPlayback => locale.pick("控制播放", "Control Playback"),
-        Capability::MediaSource => locale.pick("媒体数据源", "Media Source"),
-        Capability::UrlResolver => locale.pick("解析媒体网址", "Resolve Media URLs"),
-        Capability::MediaEnhance => locale.pick("添加媒体增强", "Media Enhancements"),
-        Capability::Annotations => locale.pick("编辑已授权的标注", "Edit Authorized Annotations"),
-        Capability::Secrets => locale.pick("私有凭据", "Private Credentials"),
-        Capability::Notifications => locale.pick("通知", "Notifications"),
-        Capability::UiSidebar => locale.pick("侧栏", "Sidebar"),
-        Capability::UiStatus => locale.pick("状态栏", "Status Bar"),
-        Capability::UiOverlay => locale.pick("画面叠加", "Video Overlay"),
-        Capability::UiToolbar => locale.pick("工具栏", "Toolbar"),
-        Capability::UiModal => locale.pick("插件表单", "Plugin Modals"),
-        Capability::UiTheme => locale.pick("主题与样式", "Theme & Style"),
-        Capability::NetHttp => locale.pick("HTTP 网络", "HTTP Network"),
-        Capability::NetWs => locale.pick("WebSocket 网络", "WebSocket Network"),
-        Capability::NetTcp => locale.pick("TCP 网络", "TCP Network"),
     }
 }
 

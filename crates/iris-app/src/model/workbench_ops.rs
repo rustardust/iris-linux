@@ -573,12 +573,4 @@ impl<S: SessionPort> AppModel<S> {
         let _ = self.reconcile_sidebar_mode();
         Ok((outcome, plugin_outcome))
     }
-
-    pub(super) fn reconcile_missing_plugin_theme(&mut self) -> bool {
-        let fell_back = self.workbench.ensure_valid_plugin_theme(|_pid| false);
-        if fell_back {
-            let _ = self.plugins.select_theme("graphite");
-        }
-        fell_back
-    }
 }
